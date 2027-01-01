@@ -43,8 +43,8 @@ jobs:
       - name: Build debug APK
         working-directory: upstream
         env:
-          VERSION_CODE: "22"
-          VERSION_NAME: "1.0.21-crash"
+          VERSION_CODE: "23"
+          VERSION_NAME: "1.0.22-crash"
         run: ./gradlew :app:assembleDebug -PskipRust=true --stacktrace
       - uses: actions/upload-artifact@v4
         with:
