@@ -54,7 +54,7 @@ index 961996a..e4bb979 100644
  @Immutable
  data class EpisodeStream(
 diff --git a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
-index 7c45279..ceeddf7 100644
+index 7c45279..2378063 100644
 --- a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 +++ b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 @@ -1,9 +1,11 @@
@@ -92,6 +92,24 @@ index 7c45279..ceeddf7 100644
              status = statusOf(o.str("status")),
              genres = genres,
          )
+@@ -274,7 +280,7 @@ object Anime3rbParse {
+         val sections = data.optJSONArray("sections")?.objects().orEmpty().mapNotNull { s ->
+             val key = s.str("key")
+             if (key.isBlank()) return@mapNotNull null
+-            val items = s.optJSONArray("items")?.objects().orEmpty().mapNotNull { toAnime(it) }
++            val items = s.optJSONArray("items")?.objects().orEmpty().mapNotNull { toAnime(it) }.distinctBy { it.id }
+             A3Section(key = key, title = s.str("title"), items = items)
+         }
+         val episodes = data.optJSONObject("latest_videos")?.optJSONArray("items")?.objects().orEmpty().mapNotNull { row ->
+@@ -286,7 +292,7 @@ object Anime3rbParse {
+                 episodeLabel = ep.str("label").ifBlank { ep.str("number") },
+                 updatedAt = ep.str("created_at"),
+             )
+-        }
++        }.distinctBy { it.anime.id }
+         A3Home(sections, episodes)
+     }.getOrDefault(A3Home(emptyList(), emptyList()))
+ 
 @@ -320,11 +326,72 @@ object Anime3rbParse {
              .orEmpty()
      }.getOrDefault(emptyList())
@@ -700,6 +718,29 @@ index 5a79658..bb46e41 100644
 +        val STOP_WORDS = setOf("the", "of", "no", "wa", "ga", "to", "ni", "de", "in", "on", "at", "tv")
      }
  }
+diff --git a/app/src/main/java/com/fuwanime/ui/components/Components.kt b/app/src/main/java/com/fuwanime/ui/components/Components.kt
+index 7094dae..e2d9bdb 100644
+--- a/app/src/main/java/com/fuwanime/ui/components/Components.kt
++++ b/app/src/main/java/com/fuwanime/ui/components/Components.kt
+@@ -426,7 +426,8 @@ fun PosterRow(
+     highlightId: String? = null,
+ ) {
+     val stagger = rememberStaggerState()
+-    Crossfade(loading && items.isEmpty(), animationSpec = tween(Motion.Medium), label = "posterRow") { skeleton ->
++    val uniqueItems = remember(items) { items.distinctBy { it.id } }
++    Crossfade(loading && uniqueItems.isEmpty(), animationSpec = tween(Motion.Medium), label = "posterRow") { skeleton ->
+         LazyRow(
+             contentPadding = PaddingValues(horizontal = 16.dp),
+             horizontalArrangement = Arrangement.spacedBy(12.dp),
+@@ -435,7 +436,7 @@ fun PosterRow(
+             if (skeleton) {
+                 items(6) { PosterSkeleton(width = 124.dp) }
+             } else {
+-                itemsIndexed(items, key = { _, a -> a.id }) { index, anime ->
++                itemsIndexed(uniqueItems, key = { _, a -> a.id }) { index, anime ->
+                     PosterCard(
+                         anime,
+                         onClick = { onClick(anime) },
 diff --git a/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt b/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt
 index 39b489c..002da83 100644
 --- a/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt
@@ -1657,6 +1698,61 @@ index eda6c85..1e81fef 100644
          _state.update { it.copy(results = merged, mangaResults = mangaShown) }
          if (fillPage && merged.size < MIN_BATCH && !_state.value.endReached) loadMore()
          return merged.size + mangaShown.size
+diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+index 8318dab..a991915 100644
+--- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+@@ -246,12 +246,20 @@ private fun HomeScreen(
+             if (heroPages.continueRemainder.isNotEmpty()) {
+                 item(key = "cw") {
+                     Section(stringResource(R.string.browse_home_continue)) {
++                        val continueItems = remember(heroPages.continueRemainder) {
++                            heroPages.continueRemainder.distinctBy {
++                                when (it) {
++                                    is HomeContinue.Anime -> "a-" + it.entry.episodeId
++                                    is HomeContinue.Manga -> "m-" + it.entry.chapterId
++                                }
++                            }
++                        }
+                         LazyRow(
+                             contentPadding = PaddingValues(horizontal = 20.dp),
+                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                         ) {
+                             items(
+-                                heroPages.continueRemainder,
++                                continueItems,
+                                 key = {
+                                     when (it) {
+                                         is HomeContinue.Anime -> "a-" + it.entry.episodeId
+@@ -281,12 +289,13 @@ private fun HomeScreen(
+             if (state.collectionLatest.isNotEmpty()) {
+                 item(key = "collectionLatest") {
+                     Section(stringResource(R.string.ux_collection_updates)) {
++                        val uniqueCollection = remember(state.collectionLatest) { state.collectionLatest.distinctBy { it.anime.id } }
+                         PosterRow(
+-                            state.collectionLatest.map { it.anime },
++                            uniqueCollection.map { it.anime },
+                             loading = false,
+                             onClick = { onAnimeClick(it, "home-collection") },
+                             origin = "home-collection",
+-                            caption = { a -> state.collectionLatest.firstOrNull { it.anime.id == a.id }?.episodeLabel },
++                            caption = { a -> uniqueCollection.firstOrNull { it.anime.id == a.id }?.episodeLabel },
+                         )
+                     }
+                 }
+@@ -295,9 +304,10 @@ private fun HomeScreen(
+             if (feed.loading || feed.latest.isNotEmpty()) {
+                 item(key = "latest") {
+                     Section(stringResource(R.string.browse_home_latest)) {
+-                        val releases = remember(feed.latest) { feed.latest.associateBy { it.anime.id } }
++                        val uniqueLatest = remember(feed.latest) { feed.latest.distinctBy { it.anime.id } }
++                        val releases = remember(uniqueLatest) { uniqueLatest.associateBy { it.anime.id } }
+                         val res = LocalContext.current.resources
+-                        PosterRow(feed.latest.map { it.anime }, feed.loading, { onAnimeClick(it, "home-latest") }, origin = "home-latest", isNew = { true }, caption = { a ->
++                        PosterRow(uniqueLatest.map { it.anime }, feed.loading, { onAnimeClick(it, "home-latest") }, origin = "home-latest", isNew = { true }, caption = { a ->
+                             releases[a.id]?.let { r ->
+                                 listOf(r.episodeLabel.trim(), relativeTime(res, r.updatedAt))
+                                     .filter { it.isNotBlank() }
 diff --git a/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt b/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt
 index d950d33..a2c4cf9 100644
 --- a/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt
