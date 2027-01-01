@@ -818,10 +818,18 @@ index 5a79658..5a5eebb 100644
      }
  }
 diff --git a/app/src/main/java/com/fuwanime/ui/components/Components.kt b/app/src/main/java/com/fuwanime/ui/components/Components.kt
-index 7094dae..6debca2 100644
+index 7094dae..8c9406b 100644
 --- a/app/src/main/java/com/fuwanime/ui/components/Components.kt
 +++ b/app/src/main/java/com/fuwanime/ui/components/Components.kt
-@@ -108,6 +108,7 @@ fun NetImage(
+@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+@@ -108,6 +109,7 @@ fun NetImage(
      modifier: Modifier = Modifier,
      contentDescription: String? = null,
      contentScale: ContentScale = ContentScale.Crop,
@@ -829,7 +837,7 @@ index 7094dae..6debca2 100644
      /** Width / height of the loaded image, for callers that size the frame to the picture. */
      onAspect: ((Float) -> Unit)? = null,
  ) {
-@@ -119,6 +120,7 @@ fun NetImage(
+@@ -119,6 +121,7 @@ fun NetImage(
                  model = ImageRequest.Builder(context).data(url).placeholderMemoryCacheKey(url).crossfade(250).build(),
                  contentDescription = contentDescription,
                  contentScale = contentScale,
@@ -837,25 +845,223 @@ index 7094dae..6debca2 100644
                  modifier = Modifier.fillMaxSize(),
                  onSuccess = onAspect?.let { cb ->
                      { st: AsyncImagePainter.State.Success -> st.painter.intrinsicSize.let { if (it.width > 0f && it.height > 0f) cb(it.width / it.height) } }
-@@ -426,7 +428,8 @@ fun PosterRow(
+@@ -393,7 +396,7 @@ fun SectionHeader(
+     accent: Boolean = true,
+ ) {
+     Row(
+-        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
++        modifier.fillMaxWidth().padding(start = 16.dp, end = if (onSeeAll != null) 8.dp else 16.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+         if (accent) {
+@@ -414,6 +417,11 @@ fun SectionHeader(
+     }
+ }
+ 
++/** Exact card width so 3 portrait cards span the phone width cleanly between [horizontalPadding] edges. */
++fun homeRowCardWidth(maxWidth: Dp, horizontalPadding: Dp = 16.dp, gap: Dp = 10.dp): Dp =
++    if (maxWidth < 520.dp) ((maxWidth - horizontalPadding * 2 - gap * 2) / 3f).coerceAtLeast(96.dp)
++    else 136.dp
++
+ @Composable
+ fun PosterRow(
+     items: List<Anime>,
+@@ -426,26 +434,30 @@ fun PosterRow(
      highlightId: String? = null,
  ) {
      val stagger = rememberStaggerState()
 -    Crossfade(loading && items.isEmpty(), animationSpec = tween(Motion.Medium), label = "posterRow") { skeleton ->
+-        LazyRow(
+-            contentPadding = PaddingValues(horizontal = 16.dp),
+-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+-            userScrollEnabled = !skeleton,
+-        ) {
+-            if (skeleton) {
+-                items(6) { PosterSkeleton(width = 124.dp) }
+-            } else {
+-                itemsIndexed(items, key = { _, a -> a.id }) { index, anime ->
+-                    PosterCard(
+-                        anime,
+-                        onClick = { onClick(anime) },
+-                        modifier = Modifier.staggerIn(stagger, anime.id, index),
+-                        width = 124.dp,
+-                        caption = caption(anime),
+-                        sharedOrigin = origin,
+-                        isNew = isNew(anime),
+-                        highlighted = anime.id == highlightId,
+-                    )
 +    val uniqueItems = remember(items) { items.distinctBy { it.id } }
 +    Crossfade(loading && uniqueItems.isEmpty(), animationSpec = tween(Motion.Medium), label = "posterRow") { skeleton ->
-         LazyRow(
-             contentPadding = PaddingValues(horizontal = 16.dp),
-             horizontalArrangement = Arrangement.spacedBy(12.dp),
-@@ -435,7 +438,7 @@ fun PosterRow(
-             if (skeleton) {
-                 items(6) { PosterSkeleton(width = 124.dp) }
-             } else {
--                itemsIndexed(items, key = { _, a -> a.id }) { index, anime ->
-+                itemsIndexed(uniqueItems, key = { _, a -> a.id }) { index, anime ->
-                     PosterCard(
-                         anime,
-                         onClick = { onClick(anime) },
++        BoxWithConstraints(Modifier.fillMaxWidth()) {
++            val cardWidth = homeRowCardWidth(maxWidth)
++            LazyRow(
++                contentPadding = PaddingValues(horizontal = 16.dp),
++                horizontalArrangement = Arrangement.spacedBy(10.dp),
++                userScrollEnabled = !skeleton,
++            ) {
++                if (skeleton) {
++                    items(6) { PosterSkeleton(width = cardWidth) }
++                } else {
++                    itemsIndexed(uniqueItems, key = { _, a -> a.id }) { index, anime ->
++                        PosterCard(
++                            anime,
++                            onClick = { onClick(anime) },
++                            modifier = Modifier.staggerIn(stagger, anime.id, index),
++                            width = cardWidth,
++                            caption = caption(anime),
++                            sharedOrigin = origin,
++                            isNew = isNew(anime),
++                            highlighted = anime.id == highlightId,
++                        )
++                    }
+                 }
+             }
+         }
+@@ -458,42 +470,80 @@ fun ContinueWatchingCard(
+     entry: WatchHistoryEntity,
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier,
+-    /** When set, the thumbnail flies into the player's video area. */
++    /** When set, renders a compact 2:3 portrait card matching [PosterCard] rows; null keeps the wide 16:9 card. */
++    width: Dp? = null,
++    /** When set, the artwork flies into the player's video area. */
+     sharedOrigin: String? = null,
+-    /** Removes this title from Lanjutkan without deleting its progress. */
++    /** Removes this title from Continue Watching without deleting its progress. */
+     onHide: (() -> Unit)? = null,
+ ) {
+     val interaction = remember { MutableInteractionSource() }
+     val colors = MaterialTheme.colorScheme
++    val portrait = width != null
++    val cardWidth = width ?: 240.dp
++    val artwork = if (portrait) {
++        entry.animePoster.ifBlank { entry.animeCover.ifBlank { entry.episodeThumbnail } }
++    } else {
++        entry.episodeThumbnail.ifBlank { entry.animeCover }
++    }
++    val thumb = rememberSharedKey(sharedOrigin?.let { sharedEpisodeKey(entry.episodeId, it) })
+     Column(
+-        modifier.width(240.dp)
++        modifier.width(cardWidth)
+             .pressScale(interaction)
+             .clip(MaterialTheme.shapes.medium)
+             .background(colors.surfaceContainerLow)
+             .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+             .padding(8.dp),
+     ) {
+-        val thumb = rememberSharedKey(sharedOrigin?.let { sharedEpisodeKey(entry.episodeId, it) })
+-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
++        Box(
++            Modifier
++                .fillMaxWidth()
++                .aspectRatio(if (portrait) 2f / 3f else 16f / 9f)
++                .clip(MaterialTheme.shapes.small),
++        ) {
+             NetImage(
+-                entry.episodeThumbnail.ifBlank { entry.animeCover },
+-                Modifier.fillMaxSize().sharedKey(thumb).clip(MaterialTheme.shapes.small),
+-                "${entry.animeTitle} — ${stringResource(R.string.watch_episode_label, entry.episodeNumber)}",
++                url = artwork,
++                modifier = Modifier.fillMaxSize().sharedKey(thumb).clip(MaterialTheme.shapes.small),
++                contentDescription = "${entry.animeTitle} — ${stringResource(R.string.watch_episode_label, entry.episodeNumber)}",
++                contentScale = ContentScale.Crop,
++                alignment = if (portrait) Alignment.TopCenter else Alignment.Center,
+             )
+             Box(
+                 Modifier
+                     .fillMaxSize()
+                     .aboveSharedElements()
+                     .revealWhenLanded(thumb)
+-                    .background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to ImageScrim.copy(alpha = 0.75f))),
+-            )
+-            Text(
+-                stringResource(R.string.mine_ep_badge, entry.episodeNumber),
+-                style = MaterialTheme.typography.labelMedium,
+-                fontWeight = FontWeight.Bold,
+-                color = Color.White,
+-                modifier = Modifier.align(Alignment.BottomStart).aboveSharedElements().revealWhenLanded(thumb).padding(start = 8.dp, bottom = 12.dp),
++                    .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to ImageScrim.copy(alpha = 0.72f))),
+             )
++            if (portrait) {
++                Text(
++                    stringResource(R.string.mine_ep_badge, entry.episodeNumber),
++                    style = MaterialTheme.typography.labelSmall,
++                    fontWeight = FontWeight.Bold,
++                    color = Color.White,
++                    maxLines = 1,
++                    modifier = Modifier
++                        .align(Alignment.TopStart)
++                        .aboveSharedElements()
++                        .revealWhenLanded(thumb)
++                        .padding(6.dp)
++                        .clip(CircleShape)
++                        .background(ImageScrim.copy(alpha = 0.76f))
++                        .padding(horizontal = 7.dp, vertical = 3.dp),
++                )
++            } else {
++                Text(
++                    stringResource(R.string.mine_ep_badge, entry.episodeNumber),
++                    style = MaterialTheme.typography.labelMedium,
++                    fontWeight = FontWeight.Bold,
++                    color = Color.White,
++                    modifier = Modifier
++                        .align(Alignment.BottomStart)
++                        .aboveSharedElements()
++                        .revealWhenLanded(thumb)
++                        .padding(start = 8.dp, bottom = 12.dp),
++                )
++            }
+             LinearProgressIndicator(
+                 progress = { entry.progress },
+                 modifier = Modifier.align(Alignment.BottomCenter).aboveSharedElements().revealWhenLanded(thumb).fillMaxWidth().height(4.dp),
+@@ -503,21 +553,29 @@ fun ContinueWatchingCard(
+                 gapSize = 0.dp,
+             )
+             if (onHide != null) {
+-                IconButton(
+-                    onClick = onHide,
+-                    modifier = Modifier.align(Alignment.TopEnd).aboveSharedElements().revealWhenLanded(thumb)
+-                        .padding(4.dp)
+-                        .background(ImageScrim.copy(alpha = 0.6f), CircleShape)
+-                        .size(32.dp),
++                val btnSize = if (portrait) 24.dp else 32.dp
++                val iconSize = if (portrait) 14.dp else 16.dp
++                Box(
++                    modifier = Modifier
++                        .align(Alignment.TopEnd)
++                        .aboveSharedElements()
++                        .revealWhenLanded(thumb)
++                        .padding(if (portrait) 6.dp else 4.dp)
++                        .size(btnSize)
++                        .clip(CircleShape)
++                        .background(ImageScrim.copy(alpha = 0.65f))
++                        .clickable(onClick = onHide),
++                    contentAlignment = Alignment.Center,
+                 ) {
+-                    Icon(Icons.Rounded.Close, stringResource(R.string.ux_hide_continue), tint = Color.White, modifier = Modifier.size(16.dp))
++                    Icon(Icons.Rounded.Close, stringResource(R.string.ux_hide_continue), tint = Color.White, modifier = Modifier.size(iconSize))
+                 }
+             }
+         }
+         Text(
+             entry.animeTitle,
+-            style = MaterialTheme.typography.titleMedium,
+-            maxLines = 1,
++            style = if (portrait) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
++            maxLines = if (portrait) 2 else 1,
++            minLines = if (portrait) 2 else 1,
+             overflow = TextOverflow.Ellipsis,
+             modifier = Modifier.padding(top = 8.dp),
+         )
+@@ -527,7 +585,7 @@ fun ContinueWatchingCard(
+             color = colors.onSurfaceVariant,
+             maxLines = 1,
+             overflow = TextOverflow.Ellipsis,
+-            modifier = Modifier.padding(top = 2.dp),
++            modifier = if (portrait) Modifier else Modifier.padding(top = 2.dp),
+         )
+     }
+ }
 diff --git a/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt b/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt
 index 39b489c..002da83 100644
 --- a/app/src/main/java/com/fuwanime/ui/detail/DetailViewModel.kt
@@ -2056,10 +2262,10 @@ index 12b6fa1..00b9e9a 100644
      }
  }
 diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
-index 8318dab..201bd7b 100644
+index 8318dab..371b5cc 100644
 --- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
 +++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
-@@ -21,8 +21,12 @@ import androidx.compose.animation.animateColorAsState
+@@ -21,10 +21,15 @@ import androidx.compose.animation.animateColorAsState
  import androidx.compose.animation.core.animateDpAsState
  import androidx.compose.animation.core.spring
  import androidx.compose.animation.core.Spring
@@ -2071,24 +2277,45 @@ index 8318dab..201bd7b 100644
 +import kotlin.math.abs
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
  import androidx.compose.foundation.layout.Column
-@@ -216,9 +220,9 @@ private fun HomeScreen(
+ import androidx.compose.foundation.layout.ExperimentalLayoutApi
+ import androidx.compose.foundation.layout.FlowRow
+@@ -132,6 +137,7 @@ import com.fuwanime.ui.components.NetImage
+ import com.fuwanime.ui.components.RefreshHairline
+ import com.fuwanime.ui.components.PosterCard
+ import com.fuwanime.ui.components.PosterRow
++import com.fuwanime.ui.components.homeRowCardWidth
+ import com.fuwanime.ui.components.SectionHeader
+ import com.fuwanime.ui.components.SkeletonBox
+ import com.fuwanime.util.airTime
+@@ -216,9 +222,9 @@ private fun HomeScreen(
                  Crossfade(heroLoading, animationSpec = tween(Motion.Medium), label = "hero") { loading ->
                      if (loading) {
                          SkeletonBox(
 -                            Modifier.padding(top = heroClearance()).padding(horizontal = 20.dp)
 -                                .fillMaxWidth().height(heroCardHeightDp(LocalDensity.current.fontScale).dp),
 -                            shape = MaterialTheme.shapes.large,
-+                            Modifier.padding(top = heroClearance()).padding(horizontal = 24.dp)
++                            Modifier.padding(top = heroClearance()).padding(horizontal = 16.dp)
 +                                .fillMaxWidth().height(380.dp),
 +                            shape = RoundedCornerShape(26.dp),
                          )
                      } else if (heroPages.pages.isNotEmpty()) {
                          HeroPager(heroPages.pages, { onAnimeClick(it, "home-hero") }, onContinue)
-@@ -246,12 +250,20 @@ private fun HomeScreen(
+@@ -246,31 +252,44 @@ private fun HomeScreen(
              if (heroPages.continueRemainder.isNotEmpty()) {
                  item(key = "cw") {
                      Section(stringResource(R.string.browse_home_continue)) {
+-                        LazyRow(
+-                            contentPadding = PaddingValues(horizontal = 20.dp),
+-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+-                        ) {
+-                            items(
+-                                heroPages.continueRemainder,
+-                                key = {
+-                                    when (it) {
+-                                        is HomeContinue.Anime -> "a-" + it.entry.episodeId
+-                                        is HomeContinue.Manga -> "m-" + it.entry.chapterId
 +                        val continueItems = remember(heroPages.continueRemainder) {
 +                            heroPages.continueRemainder.distinctBy {
 +                                when (it) {
@@ -2097,17 +2324,54 @@ index 8318dab..201bd7b 100644
 +                                }
 +                            }
 +                        }
-                         LazyRow(
-                             contentPadding = PaddingValues(horizontal = 20.dp),
-                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                         ) {
-                             items(
--                                heroPages.continueRemainder,
-+                                continueItems,
-                                 key = {
-                                     when (it) {
-                                         is HomeContinue.Anime -> "a-" + it.entry.episodeId
-@@ -281,12 +293,13 @@ private fun HomeScreen(
++                        BoxWithConstraints(Modifier.fillMaxWidth()) {
++                            val cardWidth = homeRowCardWidth(maxWidth)
++                            LazyRow(
++                                contentPadding = PaddingValues(horizontal = 16.dp),
++                                horizontalArrangement = Arrangement.spacedBy(10.dp),
++                            ) {
++                                items(
++                                    continueItems,
++                                    key = {
++                                        when (it) {
++                                            is HomeContinue.Anime -> "a-" + it.entry.episodeId
++                                            is HomeContinue.Manga -> "m-" + it.entry.chapterId
++                                        }
++                                    },
++                                ) { item ->
++                                    when (item) {
++                                        is HomeContinue.Anime -> ContinueWatchingCard(
++                                            item.entry,
++                                            onClick = { onContinue(item.entry) },
++                                            width = cardWidth,
++                                            sharedOrigin = "home-cw",
++                                            onHide = { onHideContinue(item) },
++                                        )
++                                        is HomeContinue.Manga -> MangaContinueCard(
++                                            item.entry,
++                                            onClick = { onMangaContinue(item.entry) },
++                                            onHide = { onHideContinue(item) },
++                                            posterWidth = cardWidth,
++                                        )
+                                     }
+-                                },
+-                            ) { item ->
+-                                when (item) {
+-                                    is HomeContinue.Anime -> ContinueWatchingCard(
+-                                        item.entry,
+-                                        onClick = { onContinue(item.entry) },
+-                                        sharedOrigin = "home-cw",
+-                                        onHide = { onHideContinue(item) },
+-                                    )
+-                                    is HomeContinue.Manga -> MangaContinueCard(
+-                                        item.entry,
+-                                        onClick = { onMangaContinue(item.entry) },
+-                                        onHide = { onHideContinue(item) },
+-                                    )
+                                 }
+                             }
+                         }
+@@ -281,12 +300,13 @@ private fun HomeScreen(
              if (state.collectionLatest.isNotEmpty()) {
                  item(key = "collectionLatest") {
                      Section(stringResource(R.string.ux_collection_updates)) {
@@ -2123,7 +2387,7 @@ index 8318dab..201bd7b 100644
                          )
                      }
                  }
-@@ -295,9 +308,10 @@ private fun HomeScreen(
+@@ -295,9 +315,10 @@ private fun HomeScreen(
              if (feed.loading || feed.latest.isNotEmpty()) {
                  item(key = "latest") {
                      Section(stringResource(R.string.browse_home_latest)) {
@@ -2136,7 +2400,158 @@ index 8318dab..201bd7b 100644
                              releases[a.id]?.let { r ->
                                  listOf(r.episodeLabel.trim(), relativeTime(res, r.updatedAt))
                                      .filter { it.isNotBlank() }
-@@ -605,7 +619,10 @@ private fun rememberTouchExplorationOn(): Boolean {
+@@ -361,7 +382,7 @@ private fun HomeScreen(
+             item(key = "genres") {
+                 Section(stringResource(R.string.browse_home_genres)) {
+                     FlowRow(
+-                        Modifier.padding(horizontal = 20.dp),
++                        Modifier.padding(horizontal = 16.dp),
+                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                     ) {
+@@ -392,7 +413,7 @@ private fun UpdateBanner(info: UpdateRepository.UpdateInfo, onClick: () -> Unit,
+         color = MaterialTheme.colorScheme.primaryContainer,
+         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+         shape = MaterialTheme.shapes.medium,
+-        modifier = Modifier.padding(horizontal = 20.dp).padding(top = 12.dp),
++        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 12.dp),
+     ) {
+         Row(
+             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+@@ -420,7 +441,7 @@ private fun UpdatesSummary(updates: HomeUpdates) {
+         color = MaterialTheme.colorScheme.secondaryContainer,
+         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+         shape = MaterialTheme.shapes.medium,
+-        modifier = Modifier.padding(horizontal = 20.dp).padding(top = 12.dp),
++        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 12.dp),
+     ) {
+         Row(
+             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+@@ -436,25 +457,109 @@ private fun UpdatesSummary(updates: HomeUpdates) {
+ }
+ 
+ /**
+- * Resume card for a manga: whole 2:3 cover (never cropped) beside the title, one resume action that names
+- * the chapter, and a thin page-progress bar. Shared by anime Home's Lanjutkan row and Manga Home.
++ * Resume card for a manga: when [posterWidth] is set, renders a 2:3 portrait card matching [PosterCard] rows;
++ * otherwise shows the horizontal resume card used on Manga Home.
+  */
+ @OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+-internal fun MangaContinueCard(entry: MangaHistoryEntity, onClick: () -> Unit, onHide: (() -> Unit)? = null) {
++internal fun MangaContinueCard(
++    entry: MangaHistoryEntity,
++    onClick: () -> Unit,
++    onHide: (() -> Unit)? = null,
++    posterWidth: Dp? = null,
++) {
+     val progress = if (entry.pageCount > 0) ((entry.page + 1f) / entry.pageCount).coerceIn(0f, 1f) else 0f
+     val press = remember { MutableInteractionSource() }
++    val colors = MaterialTheme.colorScheme
++    if (posterWidth != null) {
++        Column(
++            Modifier
++                .width(posterWidth)
++                .pressScale(press)
++                .clip(MaterialTheme.shapes.medium)
++                .background(colors.surfaceContainerLow)
++                .clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)
++                .padding(8.dp),
++        ) {
++            Box(
++                Modifier
++                    .fillMaxWidth()
++                    .aspectRatio(2f / 3f)
++                    .clip(MaterialTheme.shapes.small)
++                    .background(colors.surfaceContainerHigh),
++            ) {
++                NetImage(entry.coverUrl.orEmpty(), Modifier.fillMaxSize(), entry.mangaTitle, contentScale = ContentScale.Crop)
++                Box(
++                    Modifier
++                        .fillMaxSize()
++                        .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to ImageScrim.copy(alpha = 0.72f))),
++                )
++                Text(
++                    entry.chapterLabel,
++                    style = MaterialTheme.typography.labelSmall,
++                    fontWeight = FontWeight.Bold,
++                    color = Color.White,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
++                    modifier = Modifier
++                        .align(Alignment.TopStart)
++                        .padding(6.dp)
++                        .clip(CircleShape)
++                        .background(ImageScrim.copy(alpha = 0.76f))
++                        .padding(horizontal = 7.dp, vertical = 3.dp),
++                )
++                LinearProgressIndicator(
++                    progress = { progress },
++                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
++                    color = colors.primary,
++                    trackColor = Color.White.copy(alpha = 0.25f),
++                    drawStopIndicator = {},
++                    gapSize = 0.dp,
++                )
++                if (onHide != null) {
++                    Box(
++                        Modifier
++                            .align(Alignment.TopEnd)
++                            .padding(6.dp)
++                            .size(24.dp)
++                            .clip(CircleShape)
++                            .background(ImageScrim.copy(alpha = 0.65f))
++                            .clickable(onClick = onHide),
++                        contentAlignment = Alignment.Center,
++                    ) {
++                        Icon(Icons.Rounded.Close, stringResource(R.string.ux_hide_continue), tint = Color.White, modifier = Modifier.size(14.dp))
++                    }
++                }
++            }
++            Text(
++                entry.mangaTitle,
++                style = MaterialTheme.typography.titleSmall,
++                maxLines = 2,
++                minLines = 2,
++                overflow = TextOverflow.Ellipsis,
++                modifier = Modifier.padding(top = 8.dp),
++            )
++            Text(
++                stringResource(R.string.manga_detail_resume, entry.chapterLabel),
++                style = MaterialTheme.typography.labelSmall,
++                color = colors.onSurfaceVariant,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++            )
++        }
++        return
++    }
+     Surface(
+         onClick = onClick,
+         modifier = Modifier.width(280.dp).pressScale(press),
+         shape = MaterialTheme.shapes.medium,
+-        color = MaterialTheme.colorScheme.surfaceContainer,
++        color = colors.surfaceContainer,
+         interactionSource = press,
+     ) {
+         Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+             Box(
+                 Modifier.height(120.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small)
+-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
++                    .background(colors.surfaceContainerHigh),
+             ) {
+                 NetImage(entry.coverUrl.orEmpty(), Modifier.fillMaxSize(), entry.mangaTitle, contentScale = ContentScale.Fit)
+             }
+@@ -477,7 +582,7 @@ internal fun MangaContinueCard(entry: MangaHistoryEntity, onClick: () -> Unit, o
+                     Text(
+                         stringResource(R.string.manga_detail_resume, entry.chapterLabel),
+                         style = MaterialTheme.typography.labelLarge,
+-                        color = MaterialTheme.colorScheme.primary,
++                        color = colors.primary,
+                         maxLines = 1,
+                         overflow = TextOverflow.Ellipsis,
+                     )
+@@ -605,7 +710,10 @@ private fun rememberTouchExplorationOn(): Boolean {
      return on
  }
  
@@ -2148,7 +2563,7 @@ index 8318dab..201bd7b 100644
  @Composable
  private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue: (WatchHistoryEntity) -> Unit) {
      val pager = rememberPagerState { items.size }
-@@ -619,25 +636,40 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+@@ -619,25 +727,40 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
              }
          }
      }
@@ -2158,9 +2573,10 @@ index 8318dab..201bd7b 100644
              state = pager,
 -            modifier = Modifier.fillMaxWidth().height(heroCardHeightDp(LocalDensity.current.fontScale).dp),
 -            contentPadding = PaddingValues(horizontal = 20.dp),
+-            pageSpacing = 12.dp,
 +            modifier = Modifier.fillMaxWidth().height(heroHeight),
-+            contentPadding = PaddingValues(horizontal = 26.dp),
-             pageSpacing = 12.dp,
++            contentPadding = PaddingValues(horizontal = 16.dp),
++            pageSpacing = 8.dp,
              beyondViewportPageCount = 1,
          ) { page ->
 -            HeroCard(items[page], page, onOpen, onContinue)
@@ -2194,7 +2610,7 @@ index 8318dab..201bd7b 100644
                      label = "dot",
                  )
                  Box(
-@@ -646,8 +678,8 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+@@ -646,8 +769,8 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
                          .width(w)
                          .clip(CircleShape)
                          .background(
@@ -2205,7 +2621,7 @@ index 8318dab..201bd7b 100644
                          ),
                  )
              }
-@@ -656,90 +688,173 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+@@ -656,90 +779,173 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
  }
  
  /**
@@ -2442,7 +2858,7 @@ index 8318dab..201bd7b 100644
                                  )
                              }
                          }
-@@ -750,18 +865,19 @@ private fun HeroCard(page: HeroPage, index: Int, onOpen: (Anime) -> Unit, onCont
+@@ -750,18 +956,19 @@ private fun HeroCard(page: HeroPage, index: Int, onOpen: (Anime) -> Unit, onCont
      }
  }
  
@@ -2466,6 +2882,18 @@ index 8318dab..201bd7b 100644
      )
  }
  
+@@ -769,9 +976,9 @@ private fun HeroTitle(title: String) {
+ @Composable
+ private fun PopularGrid(items: List<Anime>, onClick: (Anime) -> Unit, origin: String) {
+     val res = LocalContext.current.resources
+-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+         items.chunked(2).forEach { row ->
+-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
++            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                 row.forEach { anime ->
+                     val caption = anime.type.takeIf { it.isNotBlank() }?.let { typeLabel(res, it) }.orEmpty()
+                     PosterCard(
 diff --git a/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt b/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt
 index fd57e65..6b96a49 100644
 --- a/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt
