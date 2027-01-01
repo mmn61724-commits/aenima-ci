@@ -31,10 +31,10 @@ index c3d4356..ff710fc 100644
                          androidx.compose.foundation.layout.Box {
 diff --git a/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
 new file mode 100644
-index 0000000..9ee28f8
+index 0000000..37e5f39
 --- /dev/null
 +++ b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +package com.fuwanime.ui.splash
 +
 +import androidx.compose.animation.core.FastOutSlowInEasing
@@ -42,9 +42,10 @@ index 0000000..9ee28f8
 +import androidx.compose.animation.core.tween
 +import androidx.compose.foundation.Image
 +import androidx.compose.foundation.background
++import androidx.compose.foundation.isSystemInDarkTheme
 +import androidx.compose.foundation.layout.Box
 +import androidx.compose.foundation.layout.fillMaxSize
-+import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.getValue
@@ -87,14 +88,14 @@ index 0000000..9ee28f8
 +    Box(
 +        modifier = Modifier
 +            .fillMaxSize()
-+            .background(Color(0xFFF5EFE0)),
++            .background(if (isSystemInDarkTheme()) Color(0xFF141826) else Color(0xFFF5EFE0)),
 +        contentAlignment = Alignment.Center
 +    ) {
 +        Image(
 +            painter = painterResource(id = R.drawable.clover),
 +            contentDescription = null,
 +            modifier = Modifier
-+                .size(180.dp)
++                .width(180.dp)
 +                .scale(scale)
 +                .alpha(alpha)
 +        )
