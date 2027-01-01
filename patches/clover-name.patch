@@ -1,0 +1,13 @@
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index b0cd970..69710e6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <string name="app_name" translatable="false">aenima</string>
+-    <string name="wordmark_brand" translatable="false">Æ</string>
+-    <string name="wordmark_suffix" translatable="false">nima</string>
++    <string name="app_name" translatable="false">Clover</string>
++    <string name="wordmark_brand" translatable="false">Clover</string>
++    <string name="wordmark_suffix" translatable="false"></string>
+ </resources>
