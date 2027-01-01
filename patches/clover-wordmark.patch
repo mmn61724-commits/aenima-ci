@@ -1,0 +1,69 @@
+diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+index 201bd7b..75611d4 100644
+--- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+@@ -9,6 +9,8 @@ import androidx.compose.foundation.rememberScrollState
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.painterResource
+ import androidx.compose.material3.SnackbarHostState
+ import androidx.compose.material.icons.rounded.Restore
+ import com.fuwanime.ui.components.FuwaSnackbarHost
+@@ -22,6 +24,7 @@ import androidx.compose.animation.core.animateDpAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.animation.core.Spring
+ import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.ui.graphics.graphicsLayer
+@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.statusBars
+ import androidx.compose.foundation.layout.statusBarsPadding
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.layout.windowInsetsTopHeight
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.LazyRow
+@@ -578,10 +582,18 @@ private fun Section(
+ @Composable
+ fun Wordmark(onDark: Boolean = false) {
+     val style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, letterSpacing = (-0.03).em)
++    // Over a hero image the light green is the only one that reads, so onDark ignores the theme value.
++    val brandColor = if (onDark) Color(0xFF86E85A) else colorResource(R.color.clover_brand)
+     // Latin logo inside an RTL layout: pin the direction so Arabic never renders it as "ArabFuwa".
+     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+         Row(verticalAlignment = Alignment.CenterVertically) {
+-            Text(stringResource(R.string.wordmark_brand), style = style, color = MaterialTheme.colorScheme.primary)
++            Image(
++                painter = painterResource(R.drawable.ic_wordmark),
++                contentDescription = null,
++                modifier = Modifier.height(28.dp).widthIn(max = 32.dp),
++            )
++            Spacer(Modifier.width(8.dp))
++            Text(stringResource(R.string.wordmark_brand), style = style, color = brandColor)
+             Text(stringResource(R.string.wordmark_suffix), style = style, color = if (onDark) Color.White else MaterialTheme.colorScheme.onSurface)
+         }
+     }
+diff --git a/app/src/main/res/values-night/colors.xml b/app/src/main/res/values-night/colors.xml
+new file mode 100644
+index 0000000..6c7365f
+--- /dev/null
++++ b/app/src/main/res/values-night/colors.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <color name="clover_brand">#86E85A</color>
++</resources>
+diff --git a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
+index 9325c97..e10b62f 100644
+--- a/app/src/main/res/values/colors.xml
++++ b/app/src/main/res/values/colors.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <color name="window_background">#FF0F0D15</color>
++    <color name="clover_brand">#36941A</color>
+ </resources>
