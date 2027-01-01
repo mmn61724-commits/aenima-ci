@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
-index 201bd7b..75611d4 100644
+index 201bd7b..94f0992 100644
 --- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
 +++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
 @@ -9,6 +9,8 @@ import androidx.compose.foundation.rememberScrollState
@@ -19,15 +19,7 @@ index 201bd7b..75611d4 100644
  import androidx.compose.foundation.background
  import androidx.compose.foundation.clickable
  import androidx.compose.ui.graphics.graphicsLayer
-@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.size
- import androidx.compose.foundation.layout.statusBars
- import androidx.compose.foundation.layout.statusBarsPadding
- import androidx.compose.foundation.layout.width
-+import androidx.compose.foundation.layout.widthIn
- import androidx.compose.foundation.layout.windowInsetsTopHeight
- import androidx.compose.foundation.lazy.LazyColumn
- import androidx.compose.foundation.lazy.LazyRow
-@@ -578,10 +582,18 @@ private fun Section(
+@@ -578,10 +581,18 @@ private fun Section(
  @Composable
  fun Wordmark(onDark: Boolean = false) {
      val style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, letterSpacing = (-0.03).em)
@@ -40,7 +32,7 @@ index 201bd7b..75611d4 100644
 +            Image(
 +                painter = painterResource(R.drawable.ic_wordmark),
 +                contentDescription = null,
-+                modifier = Modifier.height(28.dp).widthIn(max = 32.dp),
++                modifier = Modifier.size(28.dp),
 +            )
 +            Spacer(Modifier.width(8.dp))
 +            Text(stringResource(R.string.wordmark_brand), style = style, color = brandColor)
