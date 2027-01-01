@@ -23,6 +23,15 @@ jobs:
         run: cd upstream && git apply ../patches/crash-to-downloads.patch
       - name: Apply rename patch
         run: cd upstream && git apply ../patches/clover-name.patch
+      - name: Force Clover launcher label in every locale
+        run: |
+          set -e
+          files=$(grep -rl 'name="app_name"' upstream/app/src --include=strings.xml | grep '/res/values' || true)
+          if [ -z "$files" ]; then echo "no values/strings.xml with app_name found"; exit 1; fi
+          for f in $files; do
+            sed -i 's|<string name="app_name"[^>]*>[^<]*</string>|<string name="app_name" translatable="false">Clover</string>|' "$f"
+            grep -n 'name="app_name"' "$f"
+          done
       - name: Install ImageMagick
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
       - name: Apply app icon
