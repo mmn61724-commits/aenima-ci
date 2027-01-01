@@ -53,10 +53,10 @@ jobs:
             for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
               den="${pair%%:*}"; sz="${pair##*:}"
               mkdir -p "$base/mipmap-${den}" "$base/mipmap-night-${den}"
-              convert assets/icon.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher.png"
+              convert assets/clover-icon-dark.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher.png"
               cp "$base/mipmap-${den}/ic_launcher.png" "$base/mipmap-${den}/ic_launcher_round.png"
-              convert assets/clover-icon-dark.png -resize "${sz}x${sz}!" "$base/mipmap-night-${den}/ic_launcher.png"
-              cp "$base/mipmap-night-${den}/ic_launcher.png" "$base/mipmap-night-${den}/ic_launcher_round.png"
+              cp "$base/mipmap-${den}/ic_launcher.png" "$base/mipmap-night-${den}/ic_launcher.png"
+              cp "$base/mipmap-${den}/ic_launcher_round.png" "$base/mipmap-night-${den}/ic_launcher_round.png"
             done
             for pair in mdpi:108 hdpi:162 xhdpi:216 xxhdpi:324 xxxhdpi:432; do
               den="${pair%%:*}"; sz="${pair##*:}"
@@ -69,7 +69,7 @@ jobs:
             cp "$base/mipmap-anydpi-v26/ic_launcher.xml" "$base/mipmap-anydpi-v26/ic_launcher_round.xml"
           done
           mkdir -p upstream/app/src/main/res/drawable-night
-          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '    <path android:fillColor="#FBF1DB" android:pathData="M0,0h108v108h-108z" />' '</vector>' > upstream/app/src/main/res/drawable/ic_launcher_background.xml
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '    <path android:fillColor="#FF141826" android:pathData="M0,0h108v108h-108z" />' '</vector>' > upstream/app/src/main/res/drawable/ic_launcher_background.xml
           printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '    <path android:fillColor="#141826" android:pathData="M0,0h108v108h-108z" />' '</vector>' > upstream/app/src/main/res/drawable-night/ic_launcher_background.xml
       - uses: actions/setup-java@v4
         with:
