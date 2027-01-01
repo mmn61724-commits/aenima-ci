@@ -41,8 +41,8 @@ jobs:
       - name: Build debug APK
         working-directory: upstream
         env:
-          VERSION_CODE: "19"
-          VERSION_NAME: "1.0.18-ar"
+          VERSION_CODE: "20"
+          VERSION_NAME: "1.0.19-ar"
         run: ./gradlew :app:assembleDebug -PskipRust=true --stacktrace
       - uses: actions/upload-artifact@v4
         with:
