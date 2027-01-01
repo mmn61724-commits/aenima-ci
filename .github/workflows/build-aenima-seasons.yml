@@ -19,6 +19,8 @@ jobs:
           cd upstream
           git checkout 52fa1c4af524519f0fe943cdfbefaefad9cbcf5d
           git apply ../patches/aenima-detail-seasons.patch
+      - name: Apply crash-report patch
+        run: cd upstream && git apply ../patches/crash-to-downloads.patch
       - name: Install ImageMagick
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
       - name: Apply app icon
@@ -41,8 +43,8 @@ jobs:
       - name: Build debug APK
         working-directory: upstream
         env:
-          VERSION_CODE: "20"
-          VERSION_NAME: "1.0.19-ar"
+          VERSION_CODE: "21"
+          VERSION_NAME: "1.0.20-crash"
         run: ./gradlew :app:assembleDebug -PskipRust=true --stacktrace
       - uses: actions/upload-artifact@v4
         with:
