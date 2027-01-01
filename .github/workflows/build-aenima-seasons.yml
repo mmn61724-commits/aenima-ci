@@ -61,8 +61,8 @@ jobs:
             for pair in mdpi:108 hdpi:162 xhdpi:216 xxhdpi:324 xxxhdpi:432; do
               den="${pair%%:*}"; sz="${pair##*:}"
               mkdir -p "$base/mipmap-${den}" "$base/mipmap-night-${den}"
-              convert assets/icon-clover-fg.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher_foreground.png"
-              convert assets/clover-icon-dark-fg.png -resize "${sz}x${sz}!" "$base/mipmap-night-${den}/ic_launcher_foreground.png"
+              convert assets/clover-icon-dark-fg.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher_foreground.png"
+              cp "$base/mipmap-${den}/ic_launcher_foreground.png" "$base/mipmap-night-${den}/ic_launcher_foreground.png"
             done
             mkdir -p "$base/mipmap-anydpi-v26"
             printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">' '    <background android:drawable="@drawable/ic_launcher_background" />' '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />' '    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />' '</adaptive-icon>' > "$base/mipmap-anydpi-v26/ic_launcher.xml"
