@@ -54,7 +54,7 @@ index 961996a..e4bb979 100644
  @Immutable
  data class EpisodeStream(
 diff --git a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
-index 7c45279..9029cca 100644
+index 7c45279..554bbcf 100644
 --- a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 +++ b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 @@ -1,9 +1,11 @@
@@ -80,7 +80,7 @@ index 7c45279..9029cca 100644
 +     * - [type]: site slug ("tv", "movie", "ona", "ova", "special", "tv-special")
 +     * - [status]: "running" or "finished" (sent as `status[]=...`)
 +     * - [genres]: site genre slugs (sent as `genres[]=...`, AND logic)
-+     * - [sortBy] / [sortDir]: "rate"|"name"|"released_at"|"addition_date" and "asc"|"desc"
++     * - [sortBy] / [sortDir]: "rate"|"name"|"release_date"|"addition_date" and "asc"|"desc"
 +     */
 +    suspend fun browse(
 +        page: Int = 1,
@@ -818,10 +818,26 @@ index 5a79658..5a5eebb 100644
      }
  }
 diff --git a/app/src/main/java/com/fuwanime/ui/components/Components.kt b/app/src/main/java/com/fuwanime/ui/components/Components.kt
-index 7094dae..e2d9bdb 100644
+index 7094dae..6debca2 100644
 --- a/app/src/main/java/com/fuwanime/ui/components/Components.kt
 +++ b/app/src/main/java/com/fuwanime/ui/components/Components.kt
-@@ -426,7 +426,8 @@ fun PosterRow(
+@@ -108,6 +108,7 @@ fun NetImage(
+     modifier: Modifier = Modifier,
+     contentDescription: String? = null,
+     contentScale: ContentScale = ContentScale.Crop,
++    alignment: Alignment = Alignment.Center,
+     /** Width / height of the loaded image, for callers that size the frame to the picture. */
+     onAspect: ((Float) -> Unit)? = null,
+ ) {
+@@ -119,6 +120,7 @@ fun NetImage(
+                 model = ImageRequest.Builder(context).data(url).placeholderMemoryCacheKey(url).crossfade(250).build(),
+                 contentDescription = contentDescription,
+                 contentScale = contentScale,
++                alignment = alignment,
+                 modifier = Modifier.fillMaxSize(),
+                 onSuccess = onAspect?.let { cb ->
+                     { st: AsyncImagePainter.State.Success -> st.painter.intrinsicSize.let { if (it.width > 0f && it.height > 0f) cb(it.width / it.height) } }
+@@ -426,7 +428,8 @@ fun PosterRow(
      highlightId: String? = null,
  ) {
      val stagger = rememberStaggerState()
@@ -831,7 +847,7 @@ index 7094dae..e2d9bdb 100644
          LazyRow(
              contentPadding = PaddingValues(horizontal = 16.dp),
              horizontalArrangement = Arrangement.spacedBy(12.dp),
-@@ -435,7 +436,7 @@ fun PosterRow(
+@@ -435,7 +438,7 @@ fun PosterRow(
              if (skeleton) {
                  items(6) { PosterSkeleton(width = 124.dp) }
              } else {
@@ -1681,7 +1697,7 @@ index e5cbdd4..0c80cb0 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt b/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
-index eda6c85..e7825cb 100644
+index eda6c85..4170943 100644
 --- a/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
 +++ b/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
 @@ -156,10 +156,24 @@ class ExploreViewModel(
@@ -1924,7 +1940,7 @@ index eda6c85..e7825cb 100644
 +    private fun sortParams(sort: SortOrder): Pair<String, String> = when (sort) {
 +        SortOrder.POPULAR -> "rate" to "desc"
 +        SortOrder.TITLE -> "name" to "asc"
-+        SortOrder.LATEST -> "released_at" to "desc"
++        SortOrder.LATEST -> "release_date" to "desc"
 +    }
 +
 +    private fun genreSlug(label: String): String =
@@ -2040,10 +2056,36 @@ index 12b6fa1..00b9e9a 100644
      }
  }
 diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
-index 8318dab..a991915 100644
+index 8318dab..201bd7b 100644
 --- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
 +++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
-@@ -246,12 +246,20 @@ private fun HomeScreen(
+@@ -21,8 +21,12 @@ import androidx.compose.animation.animateColorAsState
+ import androidx.compose.animation.core.animateDpAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.animation.core.Spring
++import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.text.style.TextAlign
++import kotlin.math.abs
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+@@ -216,9 +220,9 @@ private fun HomeScreen(
+                 Crossfade(heroLoading, animationSpec = tween(Motion.Medium), label = "hero") { loading ->
+                     if (loading) {
+                         SkeletonBox(
+-                            Modifier.padding(top = heroClearance()).padding(horizontal = 20.dp)
+-                                .fillMaxWidth().height(heroCardHeightDp(LocalDensity.current.fontScale).dp),
+-                            shape = MaterialTheme.shapes.large,
++                            Modifier.padding(top = heroClearance()).padding(horizontal = 24.dp)
++                                .fillMaxWidth().height(380.dp),
++                            shape = RoundedCornerShape(26.dp),
+                         )
+                     } else if (heroPages.pages.isNotEmpty()) {
+                         HeroPager(heroPages.pages, { onAnimeClick(it, "home-hero") }, onContinue)
+@@ -246,12 +250,20 @@ private fun HomeScreen(
              if (heroPages.continueRemainder.isNotEmpty()) {
                  item(key = "cw") {
                      Section(stringResource(R.string.browse_home_continue)) {
@@ -2065,7 +2107,7 @@ index 8318dab..a991915 100644
                                  key = {
                                      when (it) {
                                          is HomeContinue.Anime -> "a-" + it.entry.episodeId
-@@ -281,12 +289,13 @@ private fun HomeScreen(
+@@ -281,12 +293,13 @@ private fun HomeScreen(
              if (state.collectionLatest.isNotEmpty()) {
                  item(key = "collectionLatest") {
                      Section(stringResource(R.string.ux_collection_updates)) {
@@ -2081,7 +2123,7 @@ index 8318dab..a991915 100644
                          )
                      }
                  }
-@@ -295,9 +304,10 @@ private fun HomeScreen(
+@@ -295,9 +308,10 @@ private fun HomeScreen(
              if (feed.loading || feed.latest.isNotEmpty()) {
                  item(key = "latest") {
                      Section(stringResource(R.string.browse_home_latest)) {
@@ -2094,6 +2136,581 @@ index 8318dab..a991915 100644
                              releases[a.id]?.let { r ->
                                  listOf(r.episodeLabel.trim(), relativeTime(res, r.updatedAt))
                                      .filter { it.isNotBlank() }
+@@ -605,7 +619,10 @@ private fun rememberTouchExplorationOn(): Boolean {
+     return on
+ }
+ 
+-/** Featured carousel: large rounded tonal cards that peek past the edges, auto-advancing every 6s. */
++private fun heroLerp(start: Float, stop: Float, fraction: Float): Float =
++    start + (stop - start) * fraction
++
++/** Featured cinematic carousel: tall full-bleed posters with neighbor peek, parallax scale, and centered pill CTA. */
+ @Composable
+ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue: (WatchHistoryEntity) -> Unit) {
+     val pager = rememberPagerState { items.size }
+@@ -619,25 +636,40 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+             }
+         }
+     }
++    val heroHeight = (376f + 60f * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)).dp
+     Column(Modifier.padding(top = heroClearance())) {
+         HorizontalPager(
+             state = pager,
+-            modifier = Modifier.fillMaxWidth().height(heroCardHeightDp(LocalDensity.current.fontScale).dp),
+-            contentPadding = PaddingValues(horizontal = 20.dp),
++            modifier = Modifier.fillMaxWidth().height(heroHeight),
++            contentPadding = PaddingValues(horizontal = 26.dp),
+             pageSpacing = 12.dp,
+             beyondViewportPageCount = 1,
+         ) { page ->
+-            HeroCard(items[page], page, onOpen, onContinue)
++            val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).let { abs(it).coerceIn(0f, 1f) }
++            val scale = if (reduceMotion) 1f else heroLerp(1f, 0.93f, offset)
++            val cardAlpha = if (reduceMotion) 1f else heroLerp(1f, 0.66f, offset)
++            HeroCard(
++                page = items[page],
++                index = page,
++                onOpen = onOpen,
++                onContinue = onContinue,
++                modifier = Modifier.graphicsLayer {
++                    scaleX = scale
++                    scaleY = scale
++                    alpha = cardAlpha
++                },
++            )
+         }
+         Row(
+             Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp),
+             horizontalArrangement = Arrangement.spacedBy(6.dp),
++            verticalAlignment = Alignment.CenterVertically,
+         ) {
+             repeat(items.size) { i ->
+                 val selected = pager.currentPage == i
+                 val w by animateDpAsState(
+-                    if (selected) 20.dp else 6.dp,
+-                    spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
++                    if (selected) 22.dp else 7.dp,
++                    spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                     label = "dot",
+                 )
+                 Box(
+@@ -646,8 +678,8 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+                         .width(w)
+                         .clip(CircleShape)
+                         .background(
+-                            if (selected) MaterialTheme.colorScheme.primary
+-                            else MaterialTheme.colorScheme.outlineVariant,
++                            if (selected) Color.White.copy(alpha = 0.95f)
++                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                         ),
+                 )
+             }
+@@ -656,90 +688,173 @@ private fun HeroPager(items: List<HeroPage>, onOpen: (Anime) -> Unit, onContinue
+ }
+ 
+ /**
+- * One hero card: whole 2:3 poster on the left, text centred beside it, over a blurred poster (API 31+) or a flat
+- * surface. Only the bottom edge is scrimmed, so there is no empty band above the content.
++ * One cinematic hero card: full-bleed artwork, deep bottom gradient scrim, centered bold title,
++ * tracked compact metadata line, and a high-contrast pill CTA button.
+  */
+ @Composable
+-private fun HeroCard(page: HeroPage, index: Int, onOpen: (Anime) -> Unit, onContinue: (WatchHistoryEntity) -> Unit) {
++private fun HeroCard(
++    page: HeroPage,
++    index: Int,
++    onOpen: (Anime) -> Unit,
++    onContinue: (WatchHistoryEntity) -> Unit,
++    modifier: Modifier = Modifier,
++) {
+     val colors = MaterialTheme.colorScheme
+-    val container = colors.surfaceContainerLow
+     val press = remember { MutableInteractionSource() }
+-    val poster = when (page) { is HeroPage.Continue -> page.entry.animePoster; is HeroPage.Spotlight -> page.anime.poster }
++    val poster = when (page) {
++        is HeroPage.Continue -> page.entry.animePoster.ifBlank { page.entry.animeCover }
++        is HeroPage.Spotlight -> page.anime.poster.ifBlank { page.anime.cover }
++    }
+     val open = { when (page) { is HeroPage.Continue -> onContinue(page.entry); is HeroPage.Spotlight -> onOpen(page.anime) } }
+-    Surface(color = container, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxSize()) {
+-        Box(Modifier.fillMaxSize().clickable(interactionSource = press, indication = null, onClick = open)) {
+-            if (LocalBlurEnabled.current) {
+-                AmbientBackdrop(poster, Modifier.fillMaxSize())
+-                Box(Modifier.fillMaxSize().background(container.copy(alpha = 0.55f)))
+-            } else {
+-                Box(Modifier.fillMaxSize().background(colors.surfaceContainerHigh))
+-            }
++    val shared = if (page is HeroPage.Spotlight) Modifier.sharedKey(sharedPosterKey(page.anime.id, "home-hero")) else Modifier
++
++    Surface(
++        color = colors.surfaceContainerLow,
++        shape = RoundedCornerShape(26.dp),
++        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
++        shadowElevation = 14.dp,
++        modifier = modifier.fillMaxSize(),
++    ) {
++        Box(
++            Modifier
++                .fillMaxSize()
++                .pressScale(press)
++                .clickable(interactionSource = press, indication = null, onClick = open),
++        ) {
++            NetImage(
++                url = poster,
++                modifier = Modifier.fillMaxSize().then(shared),
++                contentDescription = when (page) { is HeroPage.Continue -> page.entry.animeTitle; is HeroPage.Spotlight -> page.anime.title },
++                contentScale = ContentScale.Crop,
++                alignment = Alignment.TopCenter,
++            )
++            // Subtle top vignette for crisp floating badge legibility.
+             Box(
+                 Modifier.fillMaxSize().background(
+-                    Brush.verticalGradient(0.6f to Color.Transparent, 1f to container.copy(alpha = 0.9f)),
++                    Brush.verticalGradient(
++                        0f to Color.Black.copy(alpha = 0.38f),
++                        0.28f to Color.Transparent,
++                        0.50f to Color.Black.copy(alpha = 0.25f),
++                        0.78f to Color.Black.copy(alpha = 0.78f),
++                        1f to Color.Black.copy(alpha = 0.94f),
++                    ),
+                 ),
+             )
+-            Row(Modifier.fillMaxSize().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+-                val shared = if (page is HeroPage.Spotlight) Modifier.sharedKey(sharedPosterKey(page.anime.id, "home-hero")) else Modifier
+-                // The frame takes the picture's own shape, so the whole poster shows with no empty bands.
+-                var ratio by remember(poster) { mutableFloatStateOf(2f / 3f) }
+-                NetImage(
+-                    poster,
+-                    Modifier
+-                        .fillMaxHeight()
+-                        .aspectRatio(heroPosterRatio(ratio))
+-                        .pressScale(press)
+-                        .then(shared)
+-                        .shadow(16.dp, MaterialTheme.shapes.medium)
+-                        .clip(MaterialTheme.shapes.medium),
+-                    when (page) { is HeroPage.Continue -> page.entry.animeTitle; is HeroPage.Spotlight -> page.anime.title },
+-                    ContentScale.Fit,
+-                    onAspect = { ratio = it },
+-                )
+-                Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.Center) {
++
++            // Top floating badge pill.
++            Box(
++                Modifier
++                    .align(Alignment.TopStart)
++                    .padding(14.dp)
++                    .clip(CircleShape)
++                    .background(Color.Black.copy(alpha = 0.50f))
++                    .padding(horizontal = 12.dp, vertical = 5.dp),
++            ) {
++                Text(
+                     when (page) {
+-                        is HeroPage.Continue -> {
+-                            Pill(stringResource(R.string.browse_home_continue), container = colors.primary, content = colors.onPrimary)
+-                            HeroTitle(page.entry.animeTitle)
+-                            LinearProgressIndicator(
+-                                progress = { page.entry.progress },
+-                                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp),
+-                                color = colors.primary,
+-                                trackColor = colors.onSurface.copy(alpha = 0.15f),
+-                                drawStopIndicator = {},
+-                                gapSize = 0.dp,
+-                            )
+-                            Button(
+-                                onClick = open,
+-                                modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp),
+-                                shape = CircleShape,
+-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
++                        is HeroPage.Continue -> stringResource(R.string.browse_home_continue)
++                        is HeroPage.Spotlight -> stringResource(R.string.browse_hero_rank, index + 1)
++                    },
++                    style = MaterialTheme.typography.labelMedium,
++                    fontWeight = FontWeight.Bold,
++                    color = Color.White,
++                )
++            }
++
++            // Bottom centered cinematic stack: title, metadata, optional progress, pill CTA.
++            Column(
++                Modifier
++                    .align(Alignment.BottomCenter)
++                    .fillMaxWidth()
++                    .padding(horizontal = 20.dp, vertical = 20.dp),
++                horizontalAlignment = Alignment.CenterHorizontally,
++            ) {
++                val title = when (page) {
++                    is HeroPage.Continue -> page.entry.animeTitle
++                    is HeroPage.Spotlight -> page.anime.title
++                }
++                HeroTitle(title)
++
++                when (page) {
++                    is HeroPage.Continue -> {
++                        Text(
++                            stringResource(R.string.watch_continue_ep, page.entry.episodeNumber),
++                            style = MaterialTheme.typography.labelMedium,
++                            color = Color.White.copy(alpha = 0.80f),
++                            letterSpacing = 0.04.em,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                        LinearProgressIndicator(
++                            progress = { page.entry.progress },
++                            modifier = Modifier
++                                .padding(top = 10.dp)
++                                .fillMaxWidth(0.75f)
++                                .height(4.dp)
++                                .clip(CircleShape),
++                            color = Color.White,
++                            trackColor = Color.White.copy(alpha = 0.25f),
++                            drawStopIndicator = {},
++                            gapSize = 0.dp,
++                        )
++                        Spacer(Modifier.height(14.dp))
++                        Surface(
++                            onClick = open,
++                            shape = CircleShape,
++                            color = Color.White,
++                            contentColor = Color(0xFF101014),
++                        ) {
++                            Row(
++                                Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                             ) {
+-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+-                                Spacer(Modifier.width(8.dp))
++                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                                 Text(
+                                     stringResource(R.string.watch_continue_ep, page.entry.episodeNumber),
+                                     style = MaterialTheme.typography.labelLarge,
++                                    fontWeight = FontWeight.Bold,
+                                     maxLines = 1,
+                                     overflow = TextOverflow.Ellipsis,
+                                 )
+                             }
+                         }
+-                        is HeroPage.Spotlight -> {
+-                            val anime = page.anime
+-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+-                                Pill(stringResource(R.string.browse_hero_rank, index + 1), container = colors.primary, content = colors.onPrimary)
+-                                val kind = listOf(anime.type.takeIf { it.isNotBlank() }?.let { typeLabel(LocalContext.current.resources, it) }.orEmpty(), anime.displayYear).filter { it.isNotBlank() }.joinToString(" · ")
+-                                if (kind.isNotBlank()) Pill(kind, Modifier.weight(1f, fill = false))
+-                            }
+-                            HeroTitle(anime.title)
+-                            if (anime.genres.isNotEmpty()) {
++                    }
++                    is HeroPage.Spotlight -> {
++                        val anime = page.anime
++                        val meta = buildList {
++                            addAll(anime.genres.take(2).map { it.uppercase() })
++                            if (anime.displayYear.isNotBlank()) add(anime.displayYear)
++                        }.joinToString("  ·  ")
++                        if (meta.isNotBlank()) {
++                            Text(
++                                meta,
++                                style = MaterialTheme.typography.labelSmall,
++                                color = Color.White.copy(alpha = 0.82f),
++                                letterSpacing = 0.08.em,
++                                maxLines = 1,
++                                overflow = TextOverflow.Ellipsis,
++                                textAlign = TextAlign.Center,
++                                modifier = Modifier.padding(top = 4.dp),
++                            )
++                        }
++                        Spacer(Modifier.height(14.dp))
++                        Surface(
++                            onClick = open,
++                            shape = CircleShape,
++                            color = Color.White,
++                            contentColor = Color(0xFF101014),
++                        ) {
++                            Row(
++                                Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(6.dp),
++                            ) {
+                                 Text(
+-                                    anime.genres.take(3).joinToString(" · "),
+-                                    style = MaterialTheme.typography.bodySmall,
+-                                    color = colors.onSurfaceVariant,
++                                    "عرض التفاصيل",
++                                    style = MaterialTheme.typography.labelLarge,
++                                    fontWeight = FontWeight.Bold,
+                                     maxLines = 1,
+-                                    overflow = TextOverflow.Ellipsis,
+                                 )
+                             }
+                         }
+@@ -750,18 +865,19 @@ private fun HeroCard(page: HeroPage, index: Int, onOpen: (Anime) -> Unit, onCont
+     }
+ }
+ 
+-/** Poster frame ratio from the image's own; clamped so a banner or a strip cannot squeeze the text column. */
++/** Poster frame ratio from the image's own; kept for compatibility with existing unit tests. */
+ internal fun heroPosterRatio(imageRatio: Float): Float = imageRatio.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 0.9f) ?: (2f / 3f)
+ 
+ @Composable
+ private fun HeroTitle(title: String) {
+     Text(
+         title,
+-        style = MaterialTheme.typography.titleLarge,
+-        color = MaterialTheme.colorScheme.onSurface,
++        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
++        color = Color.White,
+         maxLines = 2,
+         overflow = TextOverflow.Ellipsis,
+-        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
++        textAlign = TextAlign.Center,
++        modifier = Modifier.padding(bottom = 4.dp),
+     )
+ }
+ 
+diff --git a/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt b/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt
+index fd57e65..6b96a49 100644
+--- a/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt
++++ b/app/src/main/java/com/fuwanime/ui/navigation/FuwaNavHost.kt
+@@ -2,6 +2,27 @@ package com.fuwanime.ui.navigation
+ 
+ import android.os.Build
+ import androidx.compose.animation.animateColorAsState
++import androidx.compose.animation.animateContentSize
++import androidx.compose.animation.core.Spring
++import androidx.compose.animation.core.spring
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.selection.toggleable
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.Surface
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.style.TextOverflow
+ import com.fuwanime.data.local.AppSettings
+ import com.fuwanime.ui.theme.LocalFuwaDark
+ import com.fuwanime.ui.theme.modeAccent
+@@ -236,23 +257,18 @@ private val OverlayRoutes = setOf(Routes.DETAIL, Routes.PLAYER, Routes.MANGA_DET
+ private val NavInactive: Color
+     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+ 
+-// shortcut: nav transitions are plain vals outside composition, so they use the Motion tokens with tween, not
+-// MaterialTheme.motionScheme specs; move them when the NavHost transitions can read composition.
+-private val FadeThroughIn = fadeIn(tween(Motion.Medium, Motion.FadeThroughDelay, Motion.EmphasizedDecelerate)) +
+-    scaleIn(tween(Motion.Medium, Motion.FadeThroughDelay, Motion.EmphasizedDecelerate), initialScale = Motion.FadeThroughScale)
+-private val FadeThroughOut = fadeOut(tween(Motion.FadeThroughOut, easing = Motion.EmphasizedAccelerate))
+-// The page underneath is always fully visible, so the flying poster never floats over an empty screen (the old
+-// fade-through left ~100 ms of blank). Opening: the new page slides in ~10% and covers it in 150 ms. Closing: the
+-// page beneath is there at once (slides back, no fade) while the top page slides off and fades in 150 ms.
+-private val PageIn = slideInHorizontally(tween(Motion.Page, easing = Motion.EmphasizedDecelerate)) { it / Motion.PageShiftDivisor } +
+-    fadeIn(tween(Motion.Cover, easing = LinearEasing))
+-private val PageOut = fadeOut(tween(Motion.Long), targetAlpha = 1f) // stays put and visible until the poster lands
+-private val PageBackIn = slideInHorizontally(tween(Motion.Page, easing = Motion.EmphasizedDecelerate)) { -it / Motion.PageShiftDivisor }
+-// Predictive back drives this with the gesture progress: the leaving page shrinks and slides, the page beneath is
+-// already there (no blank screen).
+-private val PageBackOut = slideOutHorizontally(tween(Motion.Page, easing = Motion.EmphasizedAccelerate)) { it / Motion.PageShiftDivisor } +
+-    scaleOut(tween(Motion.Page, easing = Motion.EmphasizedAccelerate), targetScale = predictiveBackScale(1f)) +
+-    fadeOut(tween(Motion.Cover, easing = LinearEasing))
++// Silky tab cross-fade with gentle scale and zero dead blank gap between tabs.
++private val FadeThroughIn = fadeIn(tween(220, easing = Motion.EmphasizedDecelerate)) +
++    scaleIn(tween(220, easing = Motion.EmphasizedDecelerate), initialScale = 0.97f)
++private val FadeThroughOut = fadeOut(tween(150, easing = Motion.EmphasizedAccelerate))
++// The page underneath stays opaque so the shared poster transition never flashes blank.
++private val PageIn = slideInHorizontally(tween(280, easing = Motion.EmphasizedDecelerate)) { it / Motion.PageShiftDivisor } +
++    fadeIn(tween(160, easing = LinearEasing))
++private val PageOut = fadeOut(tween(Motion.Long), targetAlpha = 1f)
++private val PageBackIn = slideInHorizontally(tween(280, easing = Motion.EmphasizedDecelerate)) { -it / Motion.PageShiftDivisor }
++private val PageBackOut = slideOutHorizontally(tween(260, easing = Motion.EmphasizedAccelerate)) { it / Motion.PageShiftDivisor } +
++    scaleOut(tween(260, easing = Motion.EmphasizedAccelerate), targetScale = predictiveBackScale(1f)) +
++    fadeOut(tween(160, easing = LinearEasing))
+ 
+ private fun AnimatedContentTransitionScope<NavBackStackEntry>.involvesOverlay() =
+     initialState.isOverlay() || targetState.isOverlay()
+@@ -715,37 +731,19 @@ private fun FuwaNavHostBody(
+             }
+           }
+             if (!rail) {
+-                // Unscoped overload: inside the Row, the RowScope one would be picked otherwise.
+                 androidx.compose.animation.AnimatedVisibility(
+                     visible = currentTab != null,
+-                    enter = slideInVertically { it },
+-                    exit = slideOutVertically { it },
++                    enter = if (reduceMotion) EnterTransition.None else (slideInVertically(tween(260, easing = Motion.EmphasizedDecelerate)) { it } + fadeIn(tween(200))),
++                    exit = if (reduceMotion) ExitTransition.None else (slideOutVertically(tween(200, easing = Motion.EmphasizedAccelerate)) { it } + fadeOut(tween(150))),
+                     modifier = Modifier.align(Alignment.BottomCenter),
+                 ) {
+-                    NavigationBar(
+-                        modifier = Modifier
+-                            .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+-                            // Hairline on top separates the bar from posters scrolling under it.
+-                            .drawBehind { drawLine(colors.outlineVariant, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) },
+-                        containerColor = colors.surfaceContainer,
+-                    ) {
+-                        // Home, Explore | mode switch | Schedule, Library: the switch sits dead centre.
+-                        VISIBLE_TABS.forEachIndexed { i, tab ->
+-                            if (i == 2) {
+-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+-                                    ModeNavButton(reading, onToggle = { setMode(!reading) })
+-                                }
+-                            }
+-                            val selected = tab == currentTab
+-                            NavigationBarItem(
+-                                selected = selected,
+-                                onClick = { onTab(tab) },
+-                                icon = { Icon(tabIcon(tab, reading, selected), null) },
+-                                label = { NavLabel(stringResource(tab.label), selected) },
+-                                colors = itemColors,
+-                            )
+-                        }
+-                    }
++                    FloatingPillNavBar(
++                        currentTab = currentTab,
++                        reading = reading,
++                        onTab = ::onTab,
++                        onToggleMode = { setMode(!reading) },
++                        modifier = Modifier.onSizeChanged { barHeight = with(density) { it.height.toDp() } },
++                    )
+                 }
+             }
+         }
+@@ -771,10 +769,115 @@ private fun RailItem(
+     )
+ }
+ 
++/** Floating glassmorphic capsule bottom bar: active tab expands into a tinted pill with smooth spring motion. */
++@Composable
++private fun FloatingPillNavBar(
++    currentTab: Tab?,
++    reading: Boolean,
++    onTab: (Tab) -> Unit,
++    onToggleMode: () -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    val colors = MaterialTheme.colorScheme
++    val modeDesc = stringResource(R.string.mode_switch_desc)
++    Box(
++        modifier
++            .fillMaxWidth()
++            .navigationBarsPadding()
++            .padding(horizontal = 12.dp, vertical = 10.dp),
++        contentAlignment = Alignment.Center,
++    ) {
++        Surface(
++            shape = CircleShape,
++            color = colors.surfaceContainerHigh.copy(alpha = 0.90f),
++            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
++            tonalElevation = 8.dp,
++            shadowElevation = 18.dp,
++        ) {
++            Row(
++                Modifier
++                    .padding(horizontal = 6.dp, vertical = 6.dp)
++                    .animateContentSize(spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow)),
++                verticalAlignment = Alignment.CenterVertically,
++                horizontalArrangement = Arrangement.spacedBy(2.dp),
++            ) {
++                VISIBLE_TABS.forEach { tab ->
++                    val selected = tab == currentTab
++                    val pillColor by animateColorAsState(
++                        if (selected) colors.secondaryContainer.copy(alpha = 0.95f) else Color.Transparent,
++                        tween(200, easing = Motion.EmphasizedDecelerate),
++                        label = "navPillBg",
++                    )
++                    val tintColor by animateColorAsState(
++                        if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
++                        tween(200, easing = Motion.EmphasizedDecelerate),
++                        label = "navPillTint",
++                    )
++                    Row(
++                        Modifier
++                            .clip(CircleShape)
++                            .background(pillColor)
++                            .clickable(
++                                interactionSource = remember { MutableInteractionSource() },
++                                indication = null,
++                                onClick = { onTab(tab) },
++                            )
++                            .heightIn(min = 42.dp)
++                            .padding(horizontal = if (selected) 14.dp else 10.dp, vertical = 9.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                        horizontalArrangement = Arrangement.Center,
++                    ) {
++                        Icon(
++                            tabIcon(tab, reading, selected),
++                            contentDescription = stringResource(tab.label),
++                            tint = tintColor,
++                            modifier = Modifier.size(22.dp),
++                        )
++                        AnimatedVisibility(
++                            visible = selected,
++                            enter = fadeIn(tween(180)) + expandHorizontally(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)),
++                            exit = fadeOut(tween(110)) + shrinkHorizontally(tween(140)),
++                        ) {
++                            Row(verticalAlignment = Alignment.CenterVertically) {
++                                Spacer(Modifier.width(6.dp))
++                                NavLabel(stringResource(tab.label), selected = true)
++                            }
++                        }
++                    }
++                }
++                Spacer(Modifier.width(2.dp))
++                Box(
++                    Modifier
++                        .size(42.dp)
++                        .clip(CircleShape)
++                        .background(colors.primary)
++                        .toggleable(value = reading, role = Role.Switch, onValueChange = { onToggleMode() })
++                        .semantics { contentDescription = modeDesc },
++                    contentAlignment = Alignment.Center,
++                ) {
++                    Icon(
++                        if (reading) Icons.Rounded.PlayCircle else Icons.AutoMirrored.Rounded.MenuBook,
++                        contentDescription = stringResource(modeTarget(reading)),
++                        tint = colors.onPrimary,
++                        modifier = Modifier.size(20.dp),
++                    )
++                }
++            }
++        }
++    }
++}
++
+ @Composable
+ private fun NavLabel(text: String, selected: Boolean) {
+     val d = LocalDensity.current
+     CompositionLocalProvider(LocalDensity provides Density(d.density, navLabelFontScale(d.fontScale))) {
+-        Text(text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
++        Text(
++            text,
++            style = MaterialTheme.typography.labelLarge,
++            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
++            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
++            maxLines = 1,
++            overflow = TextOverflow.Ellipsis,
++        )
+     }
+ }
+diff --git a/app/src/main/java/com/fuwanime/ui/navigation/ModeTopBar.kt b/app/src/main/java/com/fuwanime/ui/navigation/ModeTopBar.kt
+index a525bd3..4d7c48a 100644
+--- a/app/src/main/java/com/fuwanime/ui/navigation/ModeTopBar.kt
++++ b/app/src/main/java/com/fuwanime/ui/navigation/ModeTopBar.kt
+@@ -54,7 +54,7 @@ fun ModeTopBar(
+     onTurnOffIncognito: () -> Unit,
+     modifier: Modifier = Modifier,
+ ) {
+-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
++    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
+         Column(Modifier.statusBarsPadding()) {
+             Row(
+                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
 diff --git a/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt b/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt
 index d950d33..a2c4cf9 100644
 --- a/app/src/main/java/com/fuwanime/ui/player/PlayerViewModel.kt
