@@ -1,0 +1,102 @@
+diff --git a/app/src/main/java/com/fuwanime/MainActivity.kt b/app/src/main/java/com/fuwanime/MainActivity.kt
+index c3d4356..ff710fc 100644
+--- a/app/src/main/java/com/fuwanime/MainActivity.kt
++++ b/app/src/main/java/com/fuwanime/MainActivity.kt
+@@ -56,6 +56,7 @@ import com.fuwanime.ui.navigation.isFreshLaunch
+ import com.fuwanime.ui.navigation.parseLaunchTarget
+ import com.fuwanime.ui.navigation.parseNobarLink
+ import com.fuwanime.ui.player.LocalPipController
++import com.fuwanime.ui.splash.CloverSplash
+ import com.fuwanime.ui.player.PipController
+ import com.fuwanime.ui.theme.FuwaTheme
+ import com.fuwanime.data.notify.AppUpdateWorker
+@@ -144,12 +145,18 @@ class MainActivity : ComponentActivity() {
+ 
+             val locked by appLock.locked.collectAsStateWithLifecycle()
+             val nav = rememberNavController()
++            // The splash shows once per process, then the app content takes over.
++            var splashDone by remember { mutableStateOf(false) }
+             val tick by promptTick
+             LaunchedEffect(locked, tick) {
+                 if (locked && !pip.isInPip.value) lifecycle.withResumed { lockAuth.promptUnlock() }
+             }
+ 
+             FuwaTheme(current) {
++                if (!splashDone) {
++                    CloverSplash { splashDone = true }
++                    return@FuwaTheme
++                }
+                 CompositionLocalProvider(LocalPipController provides pip, LocalAppLock provides appLock, LocalAppLockAuth provides lockAuth) {
+                     if (appContentVisible(locked, pip.isInPip.value)) {
+                         androidx.compose.foundation.layout.Box {
+diff --git a/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
+new file mode 100644
+index 0000000..9ee28f8
+--- /dev/null
++++ b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
+@@ -0,0 +1,65 @@
++package com.fuwanime.ui.splash
++
++import androidx.compose.animation.core.FastOutSlowInEasing
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.size
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.alpha
++import androidx.compose.ui.draw.scale
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.unit.dp
++import com.fuwanime.R
++import kotlinx.coroutines.delay
++
++// شاشة فتح تطبيق كلوفر: البرسيمة تكبر وتظهر بهدوء ثم تنتقل للشاشة الرئيسية
++// ضع صورة البرسيمة في مجلد الصور داخل التطبيق باسم clover
++
++@Composable
++fun CloverSplash(onFinished: () -> Unit) {
++    var started by remember { mutableStateOf(false) }
++    val scale by animateFloatAsState(
++        targetValue = if (started) 1f else 0.3f,
++        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
++        label = "scale"
++    )
++    val alpha by animateFloatAsState(
++        targetValue = if (started) 1f else 0f,
++        animationSpec = tween(durationMillis = 700),
++        label = "alpha"
++    )
++
++    LaunchedEffect(Unit) {
++        started = true
++        delay(1600)
++        onFinished()
++    }
++
++    Box(
++        modifier = Modifier
++            .fillMaxSize()
++            .background(Color(0xFFF5EFE0)),
++        contentAlignment = Alignment.Center
++    ) {
++        Image(
++            painter = painterResource(id = R.drawable.clover),
++            contentDescription = null,
++            modifier = Modifier
++                .size(180.dp)
++                .scale(scale)
++                .alpha(alpha)
++        )
++    }
++}
