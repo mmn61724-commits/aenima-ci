@@ -162,3 +162,279 @@ index 0000000..0b51efe
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/fuwanime/ui/components/Components.kt b/app/src/main/java/com/fuwanime/ui/components/Components.kt
+index 8c9406b..1c80007 100644
+--- a/app/src/main/java/com/fuwanime/ui/components/Components.kt
++++ b/app/src/main/java/com/fuwanime/ui/components/Components.kt
+@@ -470,8 +470,8 @@ fun ContinueWatchingCard(
+     entry: WatchHistoryEntity,
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier,
+-    /** When set, renders a compact 2:3 portrait card matching [PosterCard] rows; null keeps the wide 16:9 card. */
+-    width: Dp? = null,
++    /** Catalog line under the title (year, status, genres); falls back to the episode title. */
++    meta: String? = null,
+     /** When set, the artwork flies into the player's video area. */
+     sharedOrigin: String? = null,
+     /** Removes this title from Continue Watching without deleting its progress. */
+@@ -479,114 +479,124 @@ fun ContinueWatchingCard(
+ ) {
+     val interaction = remember { MutableInteractionSource() }
+     val colors = MaterialTheme.colorScheme
+-    val portrait = width != null
+-    val cardWidth = width ?: 240.dp
+-    val artwork = if (portrait) {
+-        entry.animePoster.ifBlank { entry.animeCover.ifBlank { entry.episodeThumbnail } }
+-    } else {
+-        entry.episodeThumbnail.ifBlank { entry.animeCover }
+-    }
++    val cardShape = RoundedCornerShape(18.dp)
++    val artwork = entry.episodeThumbnail.ifBlank { entry.animeCover.ifBlank { entry.animePoster } }
+     val thumb = rememberSharedKey(sharedOrigin?.let { sharedEpisodeKey(entry.episodeId, it) })
+-    Column(
+-        modifier.width(cardWidth)
++    val infoLine = meta?.takeIf { it.isNotBlank() } ?: entry.episodeTitle.takeIf { it.isNotBlank() }
++    // The text sits in the left half of the card, over the scrim; the poster keeps the right side.
++    val textWidth = 0.58f
++
++    Box(
++        modifier.fillMaxWidth()
++            .aspectRatio(2.63f)
+             .pressScale(interaction)
+-            .clip(MaterialTheme.shapes.medium)
+-            .background(colors.surfaceContainerLow)
+-            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+-            .padding(8.dp),
++            .clip(cardShape)
++            .background(Color(0xFF05080D))
++            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick),
+     ) {
++        NetImage(
++            url = artwork,
++            modifier = Modifier.fillMaxSize().sharedKey(thumb).clip(cardShape),
++            contentDescription = "${entry.animeTitle} — ${stringResource(R.string.watch_episode_label, entry.episodeNumber)}",
++            contentScale = ContentScale.Crop,
++            alignment = Alignment.CenterEnd,
++        )
++        // Near-black on the left, clear over the poster on the right.
+         Box(
+             Modifier
+-                .fillMaxWidth()
+-                .aspectRatio(if (portrait) 2f / 3f else 16f / 9f)
+-                .clip(MaterialTheme.shapes.small),
++                .fillMaxSize()
++                .aboveSharedElements()
++                .revealWhenLanded(thumb)
++                .background(
++                    Brush.horizontalGradient(
++                        0f to Color(0xFF05080D),
++                        0.28f to Color(0xFF05080D),
++                        0.62f to Color(0xFF05080D).copy(alpha = 0.55f),
++                        1f to Color.Transparent,
++                    ),
++                ),
++        )
++        Column(
++            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+         ) {
+-            NetImage(
+-                url = artwork,
+-                modifier = Modifier.fillMaxSize().sharedKey(thumb).clip(MaterialTheme.shapes.small),
+-                contentDescription = "${entry.animeTitle} — ${stringResource(R.string.watch_episode_label, entry.episodeNumber)}",
+-                contentScale = ContentScale.Crop,
+-                alignment = if (portrait) Alignment.TopCenter else Alignment.Center,
+-            )
+             Box(
+                 Modifier
+-                    .fillMaxSize()
+-                    .aboveSharedElements()
+-                    .revealWhenLanded(thumb)
+-                    .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to ImageScrim.copy(alpha = 0.72f))),
++                    .width(30.dp)
++                    .height(4.dp)
++                    .clip(RoundedCornerShape(50))
++                    .background(Color.White.copy(alpha = 0.92f)),
+             )
+-            if (portrait) {
++            Spacer(Modifier.height(7.dp))
++            Text(
++                entry.animeTitle,
++                style = MaterialTheme.typography.titleMedium,
++                fontWeight = FontWeight.Bold,
++                color = Color.White,
++                maxLines = 2,
++                overflow = TextOverflow.Ellipsis,
++                modifier = Modifier.fillMaxWidth(textWidth),
++            )
++            if (infoLine != null) {
++                Spacer(Modifier.height(3.dp))
+                 Text(
+-                    stringResource(R.string.mine_ep_badge, entry.episodeNumber),
+-                    style = MaterialTheme.typography.labelSmall,
+-                    fontWeight = FontWeight.Bold,
+-                    color = Color.White,
++                    infoLine,
++                    style = MaterialTheme.typography.labelMedium,
++                    color = Color.White.copy(alpha = 0.72f),
+                     maxLines = 1,
+-                    modifier = Modifier
+-                        .align(Alignment.TopStart)
+-                        .aboveSharedElements()
+-                        .revealWhenLanded(thumb)
+-                        .padding(6.dp)
+-                        .clip(CircleShape)
+-                        .background(ImageScrim.copy(alpha = 0.76f))
+-                        .padding(horizontal = 7.dp, vertical = 3.dp),
++                    overflow = TextOverflow.Ellipsis,
++                    modifier = Modifier.fillMaxWidth(textWidth),
+                 )
+-            } else {
++            }
++            Spacer(Modifier.weight(1f))
++            Column(Modifier.fillMaxWidth(textWidth)) {
+                 Text(
+                     stringResource(R.string.mine_ep_badge, entry.episodeNumber),
+                     style = MaterialTheme.typography.labelMedium,
+                     fontWeight = FontWeight.Bold,
+                     color = Color.White,
+-                    modifier = Modifier
+-                        .align(Alignment.BottomStart)
+-                        .aboveSharedElements()
+-                        .revealWhenLanded(thumb)
+-                        .padding(start = 8.dp, bottom = 12.dp),
++                    maxLines = 1,
++                    modifier = Modifier.align(Alignment.End),
++                )
++                Spacer(Modifier.height(3.dp))
++                LinearProgressIndicator(
++                    progress = { entry.progress },
++                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
++                    color = Color.White,
++                    trackColor = Color.White.copy(alpha = 0.28f),
++                    drawStopIndicator = {},
++                    gapSize = 0.dp,
+                 )
+             }
+-            LinearProgressIndicator(
+-                progress = { entry.progress },
+-                modifier = Modifier.align(Alignment.BottomCenter).aboveSharedElements().revealWhenLanded(thumb).fillMaxWidth().height(4.dp),
+-                color = colors.primary,
+-                trackColor = Color.White.copy(alpha = 0.25f),
+-                drawStopIndicator = {},
+-                gapSize = 0.dp,
++        }
++        Row(
++            Modifier.align(Alignment.TopEnd).padding(10.dp).aboveSharedElements().revealWhenLanded(thumb),
++            verticalAlignment = Alignment.CenterVertically,
++            horizontalArrangement = Arrangement.spacedBy(6.dp),
++        ) {
++            Text(
++                "ANIME",
++                style = MaterialTheme.typography.labelSmall,
++                fontWeight = FontWeight.Bold,
++                color = colors.onPrimary,
++                maxLines = 1,
++                modifier = Modifier
++                    .clip(RoundedCornerShape(50))
++                    .background(colors.primary)
++                    .padding(horizontal = 9.dp, vertical = 3.dp),
+             )
+             if (onHide != null) {
+-                val btnSize = if (portrait) 24.dp else 32.dp
+-                val iconSize = if (portrait) 14.dp else 16.dp
+                 Box(
+                     modifier = Modifier
+-                        .align(Alignment.TopEnd)
+-                        .aboveSharedElements()
+-                        .revealWhenLanded(thumb)
+-                        .padding(if (portrait) 6.dp else 4.dp)
+-                        .size(btnSize)
++                        .size(26.dp)
+                         .clip(CircleShape)
+                         .background(ImageScrim.copy(alpha = 0.65f))
+                         .clickable(onClick = onHide),
+                     contentAlignment = Alignment.Center,
+                 ) {
+-                    Icon(Icons.Rounded.Close, stringResource(R.string.ux_hide_continue), tint = Color.White, modifier = Modifier.size(iconSize))
++                    Icon(Icons.Rounded.Close, stringResource(R.string.ux_hide_continue), tint = Color.White, modifier = Modifier.size(14.dp))
+                 }
+             }
+         }
+-        Text(
+-            entry.animeTitle,
+-            style = if (portrait) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+-            maxLines = if (portrait) 2 else 1,
+-            minLines = if (portrait) 2 else 1,
+-            overflow = TextOverflow.Ellipsis,
+-            modifier = Modifier.padding(top = 8.dp),
+-        )
+-        Text(
+-            if (entry.isFinished) stringResource(R.string.common_finished_watching) else remainingLabel(LocalContext.current.resources, entry.positionMs, entry.durationMs) ?: entry.episodeTitle,
+-            style = MaterialTheme.typography.labelSmall,
+-            color = colors.onSurfaceVariant,
+-            maxLines = 1,
+-            overflow = TextOverflow.Ellipsis,
+-            modifier = if (portrait) Modifier else Modifier.padding(top = 2.dp),
+-        )
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+index 371b5cc..a6cb263 100644
+--- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
+@@ -143,6 +143,7 @@ import com.fuwanime.ui.components.SkeletonBox
+ import com.fuwanime.util.airTime
+ import com.fuwanime.util.compactNumber
+ import com.fuwanime.util.relativeTime
++import com.fuwanime.util.statusLabel
+ import com.fuwanime.util.fuwaViewModel
+ import kotlinx.coroutines.delay
+ 
+@@ -260,8 +261,36 @@ private fun HomeScreen(
+                                 }
+                             }
+                         }
++                        // Catalog facts for the wide continue card: whatever the loaded home feed already knows.
++                        val continueAnimeById = remember(state.feed, state.collectionLatest) {
++                            val known = HashMap<String, Anime>()
++                            fun put(anime: Anime) {
++                                if (anime.id.isNotBlank()) known[anime.id] = anime
++                            }
++                            state.feed.popular.forEach { put(it) }
++                            state.feed.thisSeason.forEach { put(it) }
++                            state.feed.topRated.forEach { put(it) }
++                            state.feed.classics.forEach { put(it) }
++                            state.feed.today.forEach { put(it) }
++                            state.feed.latest.forEach { put(it.anime) }
++                            state.collectionLatest.forEach { put(it.anime) }
++                            known
++                        }
++                        val continueRes = LocalContext.current.resources
++                        fun continueMetaOf(animeId: String): String? {
++                            val anime = continueAnimeById[animeId] ?: return null
++                            val parts = buildList {
++                                if (anime.displayYear.isNotBlank()) add(anime.displayYear)
++                                val status = statusLabel(continueRes, anime.status)
++                                if (status.isNotBlank()) add(status)
++                                val genres = anime.genres.take(2).joinToString(", ")
++                                if (genres.isNotBlank()) add(genres)
++                            }
++                            return parts.joinToString(" · ").takeIf { it.isNotBlank() }
++                        }
+                         BoxWithConstraints(Modifier.fillMaxWidth()) {
+                             val cardWidth = homeRowCardWidth(maxWidth)
++                            val wideWidth = maxWidth - 32.dp
+                             LazyRow(
+                                 contentPadding = PaddingValues(horizontal = 16.dp),
+                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+@@ -279,7 +308,8 @@ private fun HomeScreen(
+                                         is HomeContinue.Anime -> ContinueWatchingCard(
+                                             item.entry,
+                                             onClick = { onContinue(item.entry) },
+-                                            width = cardWidth,
++                                            modifier = Modifier.width(wideWidth),
++                                            meta = continueMetaOf(item.entry.animeId),
+                                             sharedOrigin = "home-cw",
+                                             onHide = { onHideContinue(item) },
+                                         )
