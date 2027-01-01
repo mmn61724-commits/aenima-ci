@@ -1,0 +1,57 @@
+name: Build Aenima Seasons APK
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-aenima-seasons.yml"
+      - "patches/aenima-detail-seasons.patch"
+      - "assets/icon.png"
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone Aenima and apply seasons patch
+        run: |
+          git clone https://github.com/d3ffen/aenima.git upstream
+          cd upstream
+          git checkout 52fa1c4af524519f0fe943cdfbefaefad9cbcf5d
+          git apply ../patches/aenima-detail-seasons.patch
+      - name: Install ImageMagick
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+      - name: Apply app icon
+        run: |
+          set -e
+          for base in upstream/app/src/main/res upstream/app/src/debug/res; do
+            rm -rf "$base/mipmap-anydpi-v26"
+            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+              den="${pair%%:*}"; sz="${pair##*:}"
+              dir="$base/mipmap-${den}"
+              mkdir -p "$dir"
+              convert assets/icon.png -resize "${sz}x${sz}!" "$dir/ic_launcher.png"
+              cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
+            done
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build debug APK
+        working-directory: upstream
+        env:
+          VERSION_CODE: "19"
+          VERSION_NAME: "1.0.18-ar"
+        run: ./gradlew :app:assembleDebug -PskipRust=true --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aenima-seasons-arm64
+          path: upstream/app/build/outputs/apk/debug/*arm64-v8a*.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Attach APK to a temporary release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "apk-$(date +%s)" upstream/app/build/outputs/apk/debug/*arm64-v8a*.apk --title "Temporary APK build" --notes "Temporary build artifact, deleted after download." --repo "$GITHUB_REPOSITORY"
