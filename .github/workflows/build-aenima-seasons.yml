@@ -21,6 +21,8 @@ jobs:
           git apply ../patches/aenima-detail-seasons.patch
       - name: Apply crash-report patch
         run: cd upstream && git apply ../patches/crash-to-downloads.patch
+      - name: Apply rename patch
+        run: cd upstream && git apply ../patches/clover-name.patch
       - name: Install ImageMagick
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
       - name: Apply app icon
@@ -43,8 +45,8 @@ jobs:
       - name: Build debug APK
         working-directory: upstream
         env:
-          VERSION_CODE: "23"
-          VERSION_NAME: "1.0.22-crash"
+          VERSION_CODE: "24"
+          VERSION_NAME: "1.0.23"
         run: ./gradlew :app:assembleDebug -PskipRust=true --stacktrace
       - uses: actions/upload-artifact@v4
         with:
