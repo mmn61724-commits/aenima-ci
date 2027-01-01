@@ -1,16 +1,17 @@
 diff --git a/app/src/main/java/com/fuwanime/FuwaApp.kt b/app/src/main/java/com/fuwanime/FuwaApp.kt
-index 7736574..816651f 100644
+index 7736574..7bc0fac 100644
 --- a/app/src/main/java/com/fuwanime/FuwaApp.kt
 +++ b/app/src/main/java/com/fuwanime/FuwaApp.kt
-@@ -59,6 +59,7 @@ import com.fuwanime.data.remote.AnimeApiService
+@@ -59,6 +59,8 @@ import com.fuwanime.data.remote.AnimeApiService
  import com.fuwanime.data.manga.mangaCacheClient
  import com.fuwanime.data.remote.ForceCache
  import com.fuwanime.data.remote.Anime3rbSource
 +import com.fuwanime.data.remote.SnoAnimeSource
++import com.fuwanime.data.remote.WitAnimeScheduleSource
  import com.fuwanime.data.remote.AnimeSlayerSource
  import com.fuwanime.data.remote.AnimekompiSource
  import com.fuwanime.data.remote.KuramanimeSource
-@@ -120,6 +121,7 @@ class AppContainer(private val app: Application) {
+@@ -120,6 +122,7 @@ class AppContainer(private val app: Application) {
          AnimeApiService.create(apiHttpClient),
          AnimeApiService.create(apiHttpClient.newBuilder().addInterceptor(ForceCache).build()),
          anime3rb = Anime3rbSource(httpClient, base = remoteBase("a3", Anime3rbSource.BASE), cacheDir = File(app.filesDir, "a3_cache")),
@@ -18,6 +19,22 @@ index 7736574..816651f 100644
          animeSlayer = AnimeSlayerSource(httpClient, base = remoteBase("as", AnimeSlayerSource.BASE)),
          kuramanime = KuramanimeSource(httpClient, mature = { !settingsStore.hideMature.first() }, base = remoteBase("kr", KuramanimeSource.BASE)),
          animekompi = AnimekompiSource(httpClient, mature = { !settingsStore.hideMature.first() }, base = akBase),
+@@ -184,9 +187,13 @@ class AppContainer(private val app: Application) {
+     }
+     val animeLinkRepository by lazy { AnimeLinkRepository(database.animeLinkDao(), AniListApi.create(metaHttpClient)) }
+ 
+-    /** Airing schedule for the Schedule tab (AniList entries resolved to the Anime3rb catalogue). */
++    /** Airing schedule for the Schedule tab (WitAnime /schedule resolved to Anime3rb, AniList fallback). */
+     val anilistSchedule by lazy {
+-        com.fuwanime.data.meta.AniListScheduleRepository(AniListApi.create(metaHttpClient), animeRepository)
++        com.fuwanime.data.meta.AniListScheduleRepository(
++            api = AniListApi.create(metaHttpClient),
++            anime = animeRepository,
++            witAnime = WitAnimeScheduleSource(httpClient),
++        )
+     }
+     val skipRepository by lazy { SkipRepository(AniSkipApi.create(metaHttpClient)) }
+ 
 diff --git a/app/src/main/java/com/fuwanime/data/Models.kt b/app/src/main/java/com/fuwanime/data/Models.kt
 index 961996a..e4bb979 100644
 --- a/app/src/main/java/com/fuwanime/data/Models.kt
@@ -302,10 +319,17 @@ index 3146c41..d6f28f9 100644
  
  @JsonClass(generateAdapter = true)
 diff --git a/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt b/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
-index 5a79658..e969326 100644
+index 5a79658..bb46e41 100644
 --- a/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
 +++ b/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
-@@ -6,58 +6,236 @@ import kotlinx.coroutines.Dispatchers
+@@ -2,62 +2,327 @@ package com.fuwanime.data.meta
+ 
+ import com.fuwanime.data.Anime
+ import com.fuwanime.data.AnimeRepository
++import com.fuwanime.data.remote.WitAnimeScheduleSource
++import com.fuwanime.data.remote.WitScheduleEntry
++import com.fuwanime.util.Day
+ import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.async
  import kotlinx.coroutines.awaitAll
  import kotlinx.coroutines.coroutineScope
@@ -333,11 +357,95 @@ index 5a79658..e969326 100644
  class AniListScheduleRepository(
      private val api: AniListApi,
      private val anime: AnimeRepository,
++    private val witAnime: WitAnimeScheduleSource? = null,
  ) {
 +    private data class CachedMatch(val anime: Anime?, val atMs: Long)
 +
 +    private val matchCache = ConcurrentHashMap<Int, CachedMatch>()
++    private val witMatchCache = ConcurrentHashMap<String, CachedMatch>()
 +    private val limiter = Semaphore(MAX_CONCURRENT_SEARCHES)
++
++    /**
++     * Loads the airing schedule for [day]. Prefers https://witanime.site/schedule (resolved to
++     * playable Anime3rb entries); falls back to AniList if WitAnime is unreachable or empty.
++     */
++    suspend fun day(day: Day, fromSec: Long, toSec: Long, force: Boolean = false): Result<List<Anime>> =
++        withContext(Dispatchers.IO) {
++            val witWeek = witAnime?.week(force = force).orEmpty()
++            if (witWeek.isNotEmpty()) {
++                val entries = witWeek[day].orEmpty()
++                val resolved = coroutineScope {
++                    entries.map { entry ->
++                        async {
++                            limiter.withPermit {
++                                withTimeoutOrNull(ENTRY_TIMEOUT_MS) {
++                                    resolveWit(entry)
++                                }
++                            }
++                        }
++                    }.awaitAll().filterNotNull()
++                }
++                return@withContext Result.success(resolved)
++            }
++            day(fromSec, toSec)
++        }
++
++    /** Resolves one WitAnime schedule entry to the best matching playable Anime3rb title. */
++    private suspend fun resolveWit(entry: WitScheduleEntry): Anime? {
++        val now = System.currentTimeMillis()
++        val airLabel = if (entry.episode.isNotBlank()) "الحلقة ${entry.episode}" else ""
++        witMatchCache[entry.slug]?.let { cached ->
++            val ttl = if (cached.anime != null) HIT_TTL_MS else MISS_TTL_MS
++            if (now - cached.atMs < ttl) {
++                return cached.anime?.copy(
++                    nextAirTime = airLabel,
++                    poster = cached.anime.poster.ifBlank { entry.poster },
++                    year = cached.anime.year.ifBlank { entry.year },
++                )
++            }
++        }
++
++        val targetYear = entry.year.toIntOrNull()
++        val slugTitle = entry.slug.replace('-', ' ').trim()
++        val rawCandidates = listOf(entry.title, slugTitle)
++            .map { it.trim() }
++            .filter { it.length >= 2 }
++            .distinct()
++
++        val primaryQueries = buildList {
++            add(entry.title.trim())
++            val stripped = stripSeasonSuffix(entry.title)
++            if (stripped.length >= 3 && !stripped.equals(entry.title.trim(), ignoreCase = true)) {
++                add(stripped)
++            }
++        }.filter { it.length >= 2 }.distinct()
++
++        val normTargets = rawCandidates.map(::normalizeKey).filter { it.length >= 2 }.toSet()
++        val normBaseTargets = rawCandidates.map { normalizeKey(stripSeasonSuffix(it)) }.filter { it.length >= 3 }.toSet()
++        val targetSeason = rawCandidates.firstNotNullOfOrNull(::seasonNumber)
++        val targetTokens = rawCandidates.map(::tokenize).filter { it.isNotEmpty() }
++
++        val collected = LinkedHashMap<String, Anime>()
++        var matched: Anime? = null
++
++        for (query in primaryQueries) {
++            val hits = runCatching { anime.anime3rbSearch(query) }.getOrNull()?.getOrNull().orEmpty()
++            for (h in hits) collected.putIfAbsent(h.id, h)
++            matched = pickBestMatch(collected.values, normTargets, normBaseTargets, targetSeason, targetYear, targetTokens, exactOnly = true)
++            if (matched != null) break
++        }
++
++        if (matched == null && collected.isNotEmpty()) {
++            matched = pickBestMatch(collected.values, normTargets, normBaseTargets, targetSeason, targetYear, targetTokens, exactOnly = false)
++        }
++
++        witMatchCache[entry.slug] = CachedMatch(matched, now)
++        return matched?.copy(
++            nextAirTime = airLabel,
++            poster = matched.poster.ifBlank { entry.poster },
++            year = matched.year.ifBlank { entry.year },
++        )
++    }
 +
      /** Airing entries with `airingAt` in `[fromSec, toSec)` (epoch seconds), as Arabic-catalogue Anime. */
      suspend fun day(fromSec: Long, toSec: Long): Result<List<Anime>> = withContext(Dispatchers.IO) {
@@ -565,7 +673,7 @@ index 5a79658..e969326 100644
      private fun fuzzyDate(media: AniListMedia): String {
          val y = media.startDate?.year ?: return ""
          val m = media.startDate.month ?: return "$y"
-@@ -68,9 +246,23 @@ class AniListScheduleRepository(
+@@ -68,9 +333,23 @@ class AniListScheduleRepository(
      private fun localTime(epochSec: Long): String =
          SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(epochSec * 1000))
  
@@ -1698,6 +1806,34 @@ index 7df03aa..9f72712 100644
          // Closing the PiP window stops the activity while it still reports PiP mode.
          val wasInPip = inPip || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
          val screenOn = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+diff --git a/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt b/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
+index 7ed05c4..1e642f3 100644
+--- a/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
++++ b/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
+@@ -115,16 +115,16 @@ class ScheduleViewModel(
+         if (current.loading || (current.loaded && !force)) return
+         _days.update { it + (day to current.copy(loading = true, error = null)) }
+         viewModelScope.launch {
+-            // The legacy schedule API is behind Cloudflare and Animekompi is not in this catalogue: the week's
+-            // airing entries come from AniList, resolved to Anime3rb titles (tapping a card opens a playable entry).
++            // Primary schedule comes from witanime.site/schedule (resolved to Anime3rb entries),
++            // falling back to AniList when WitAnime is unreachable.
+             val (from, to) = dayRange(day)
+-            val result = schedule.day(from, to)
++            val result = schedule.day(day, from, to, force = force)
++            val items = result.getOrDefault(emptyList()).distinctBy { it.id }
++            val hasClockTimes = items.any { it.nextAirTime.contains(':') }
++            val ordered = if (hasClockTimes) items.sortedBy { airTime(it.nextAirTime).ifBlank { "99" } } else items
+             _days.update { map ->
+                 map + (day to DaySchedule(
+-                    // Earliest release first; unknown times sink to the bottom.
+-                    items = result.getOrDefault(emptyList())
+-                        .distinctBy { it.id }
+-                        .sortedBy { airTime(it.nextAirTime).ifBlank { "99" } },
++                    items = ordered,
+                     loading = false,
+                     loaded = result.isSuccess,
+                     error = result.exceptionOrNull()?.friendlyText(),
 diff --git a/app/src/main/res/values-ar/strings_watch.xml b/app/src/main/res/values-ar/strings_watch.xml
 index bf4471c..a03532f 100644
 --- a/app/src/main/res/values-ar/strings_watch.xml
@@ -2129,5 +2265,193 @@ index 0000000..42dcffd
 +            out += StreamSource(url = url, quality = quality, server = "SnoAnime")
 +        }
 +        return out.distinctBy { it.url }.sortedByDescending { it.height }
++    }
++}
+diff --git a/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt b/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt
+new file mode 100644
+index 0000000..22e774f
+--- /dev/null
++++ b/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt
+@@ -0,0 +1,182 @@
++package com.fuwanime.data.remote
++
++import com.fuwanime.util.Day
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import java.util.concurrent.TimeUnit
++
++/** One anime card scraped from https://witanime.site/schedule. */
++data class WitScheduleEntry(
++    val day: Day,
++    val slug: String,
++    val title: String,
++    val poster: String = "",
++    val episode: String = "",
++    val year: String = "",
++    val type: String = "",
++)
++
++/**
++ * Weekly Arabic airing schedule backed by https://witanime.site/schedule.
++ *
++ * Fetches the single public HTML schedule page (cached in memory for 30 minutes across all 7 day
++ * tabs so switching tabs never triggers redundant requests) and extracts each day's entries.
++ */
++class WitAnimeScheduleSource(
++    client: OkHttpClient,
++    private val base: String = BASE,
++) {
++    private val http = client.newBuilder()
++        .callTimeout(CALL_TIMEOUT_S, TimeUnit.SECONDS)
++        .followRedirects(true)
++        .build()
++
++    private val mutex = Mutex()
++
++    @Volatile
++    private var cachedWeek: Map<Day, List<WitScheduleEntry>>? = null
++
++    @Volatile
++    private var cachedAtMs: Long = 0L
++
++    /**
++     * Returns the parsed weekly schedule keyed by [Day], or an empty map on network/parse error.
++     * Pass [force] = true (e.g. pull-to-refresh) to bypass the in-memory TTL cache.
++     */
++    suspend fun week(force: Boolean = false): Map<Day, List<WitScheduleEntry>> = withContext(Dispatchers.IO) {
++        val now = System.currentTimeMillis()
++        if (!force) {
++            cachedWeek?.let { if (now - cachedAtMs < CACHE_TTL_MS) return@withContext it }
++        }
++        mutex.withLock {
++            val recheck = System.currentTimeMillis()
++            if (!force) {
++                cachedWeek?.let { if (recheck - cachedAtMs < CACHE_TTL_MS) return@withContext it }
++            }
++            val parsed = runCatching {
++                val html = fetch("${base.trimEnd('/')}/schedule")
++                WitAnimeScheduleParse.parseWeek(html)
++            }.getOrNull()
++            if (!parsed.isNullOrEmpty()) {
++                cachedWeek = parsed
++                cachedAtMs = System.currentTimeMillis()
++                parsed
++            } else {
++                // Keep stale cache if a refresh fails temporarily; otherwise return empty so caller can fall back.
++                cachedWeek.orEmpty()
++            }
++        }
++    }
++
++    private fun fetch(url: String): String {
++        val req = Request.Builder()
++            .url(url)
++            .header("User-Agent", UA)
++            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
++            .header("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
++            .header("Referer", "${base.trimEnd('/')}/")
++            .build()
++        http.newCall(req).execute().use { res ->
++            if (!res.isSuccessful) throw IllegalStateException("WitAnime HTTP ${res.code}")
++            return res.body?.string().orEmpty()
++        }
++    }
++
++    companion object {
++        const val BASE = "https://witanime.site"
++        private const val UA =
++            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
++        private const val CALL_TIMEOUT_S = 12L
++        private const val CACHE_TTL_MS = 30 * 60 * 1000L
++    }
++}
++
++/** Pure HTML parser for WitAnime's `/schedule` page (no Android types so it stays unit-testable). */
++object WitAnimeScheduleParse {
++    private val DAY_SECTION_REGEX = Regex("""id=["']schedule-day-(Mon|Tue|Wed|Thu|Fri|Sat|Sun)["']""", RegexOption.IGNORE_CASE)
++    private val ANCHOR_REGEX = Regex(
++        """<a\b[^>]*href=["'](?:https?://[^/"']+)?/anime/([^"'/?#]+)["'][^>]*>([\s\S]*?)</a>""",
++        RegexOption.IGNORE_CASE,
++    )
++    private val TITLE_REGEX = Regex("""<h3\b[^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
++    private val IMG_SRC_REGEX = Regex("""<img\b[^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
++    private val EPISODE_REGEX = Regex("""الحلقة\s*(\d+(?:\.\d+)?)""")
++    private val YEAR_REGEX = Regex("""<span>\s*((?:19|20)\d{2})\s*</span>""")
++    private val TYPE_REGEX = Regex("""bg-white\s+px-2[^>]*>\s*([^<]+?)\s*<""", RegexOption.IGNORE_CASE)
++    private val TAG_REGEX = Regex("""<[^>]+>""")
++    private val NUMERIC_HEX_ENTITY = Regex("""&#x([0-9a-fA-F]+);""")
++    private val NUMERIC_DEC_ENTITY = Regex("""&#(\d+);""")
++
++    fun parseWeek(html: String): Map<Day, List<WitScheduleEntry>> {
++        if (html.isBlank()) return emptyMap()
++        val matches = DAY_SECTION_REGEX.findAll(html).toList()
++        if (matches.isEmpty()) return emptyMap()
++
++        val result = LinkedHashMap<Day, List<WitScheduleEntry>>()
++        for (i in matches.indices) {
++            val match = matches[i]
++            val day = dayForCode(match.groupValues[1]) ?: continue
++            val start = match.range.first
++            val end = if (i + 1 < matches.size) matches[i + 1].range.first else html.length
++            val section = html.substring(start, end)
++
++            val seen = HashSet<String>()
++            val items = mutableListOf<WitScheduleEntry>()
++            for (anchor in ANCHOR_REGEX.findAll(section)) {
++                val slug = anchor.groupValues[1].trim()
++                if (slug.isBlank() || !seen.add(slug)) continue
++                val body = anchor.groupValues[2]
++                val rawTitle = TITLE_REGEX.find(body)?.groupValues?.get(1) ?: continue
++                val title = decodeEntities(TAG_REGEX.replace(rawTitle, "")).trim()
++                if (title.isBlank()) continue
++                val poster = decodeEntities(IMG_SRC_REGEX.find(body)?.groupValues?.get(1).orEmpty()).trim()
++                val episode = EPISODE_REGEX.find(body)?.groupValues?.get(1).orEmpty()
++                val year = YEAR_REGEX.find(body)?.groupValues?.get(1).orEmpty()
++                val type = decodeEntities(TYPE_REGEX.find(body)?.groupValues?.get(1).orEmpty()).trim()
++                items += WitScheduleEntry(
++                    day = day,
++                    slug = slug,
++                    title = title,
++                    poster = poster,
++                    episode = episode,
++                    year = year,
++                    type = type,
++                )
++            }
++            result[day] = items
++        }
++        return result
++    }
++
++    private fun dayForCode(code: String): Day? = when (code.lowercase()) {
++        "mon" -> Day.MONDAY
++        "tue" -> Day.TUESDAY
++        "wed" -> Day.WEDNESDAY
++        "thu" -> Day.THURSDAY
++        "fri" -> Day.FRIDAY
++        "sat" -> Day.SATURDAY
++        "sun" -> Day.SUNDAY
++        else -> null
++    }
++
++    internal fun decodeEntities(raw: String): String {
++        if (!raw.contains('&')) return raw
++        return raw
++            .replace(NUMERIC_HEX_ENTITY) { m ->
++                m.groupValues[1].toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
++            }
++            .replace(NUMERIC_DEC_ENTITY) { m ->
++                m.groupValues[1].toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
++            }
++            .replace("&amp;", "&")
++            .replace("&quot;", "\"")
++            .replace("&apos;", "'")
++            .replace("&lt;", "<")
++            .replace("&gt;", ">")
++            .replace("&nbsp;", " ")
 +    }
 +}
