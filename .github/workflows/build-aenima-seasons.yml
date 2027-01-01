@@ -32,12 +32,14 @@ jobs:
             sed -i 's|<string name="app_name"[^>]*>[^<]*</string>|<string name="app_name" translatable="false">Clover</string>|' "$f"
             grep -n 'name="app_name"' "$f"
           done
-      - name: Apply splash patch and clover drawable
+      - name: Apply splash patch and clover drawables
         run: |
           set -e
           cd upstream
           git apply ../patches/clover-splash.patch
+          mkdir -p app/src/main/res/drawable-night
           cp ../assets/clover.png app/src/main/res/drawable/clover.png
+          cp ../assets/clover-dark.png app/src/main/res/drawable-night/clover.png
       - name: Install ImageMagick
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
       - name: Apply app icon
@@ -47,22 +49,25 @@ jobs:
             rm -rf "$base/mipmap-anydpi-v26"
             for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
               den="${pair%%:*}"; sz="${pair##*:}"
-              dir="$base/mipmap-${den}"
-              mkdir -p "$dir"
-              convert assets/icon.png -resize "${sz}x${sz}!" "$dir/ic_launcher.png"
-              cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
+              mkdir -p "$base/mipmap-${den}" "$base/mipmap-night-${den}"
+              convert assets/icon.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher.png"
+              cp "$base/mipmap-${den}/ic_launcher.png" "$base/mipmap-${den}/ic_launcher_round.png"
+              convert assets/clover-icon-dark.png -resize "${sz}x${sz}!" "$base/mipmap-night-${den}/ic_launcher.png"
+              cp "$base/mipmap-night-${den}/ic_launcher.png" "$base/mipmap-night-${den}/ic_launcher_round.png"
             done
             for pair in mdpi:108 hdpi:162 xhdpi:216 xxhdpi:324 xxxhdpi:432; do
               den="${pair%%:*}"; sz="${pair##*:}"
-              dir="$base/mipmap-${den}"
-              mkdir -p "$dir"
-              convert assets/icon-clover-fg.png -resize "${sz}x${sz}!" "$dir/ic_launcher_foreground.png"
+              mkdir -p "$base/mipmap-${den}" "$base/mipmap-night-${den}"
+              convert assets/icon-clover-fg.png -resize "${sz}x${sz}!" "$base/mipmap-${den}/ic_launcher_foreground.png"
+              convert assets/clover-icon-dark-fg.png -resize "${sz}x${sz}!" "$base/mipmap-night-${den}/ic_launcher_foreground.png"
             done
             mkdir -p "$base/mipmap-anydpi-v26"
             printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">' '    <background android:drawable="@drawable/ic_launcher_background" />' '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />' '    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />' '</adaptive-icon>' > "$base/mipmap-anydpi-v26/ic_launcher.xml"
             cp "$base/mipmap-anydpi-v26/ic_launcher.xml" "$base/mipmap-anydpi-v26/ic_launcher_round.xml"
           done
+          mkdir -p upstream/app/src/main/res/drawable-night
           printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '    <path android:fillColor="#FBF1DB" android:pathData="M0,0h108v108h-108z" />' '</vector>' > upstream/app/src/main/res/drawable/ic_launcher_background.xml
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '    <path android:fillColor="#141826" android:pathData="M0,0h108v108h-108z" />' '</vector>' > upstream/app/src/main/res/drawable-night/ic_launcher_background.xml
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
