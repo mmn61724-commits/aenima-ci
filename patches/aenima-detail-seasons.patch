@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/fuwanime/FuwaApp.kt b/app/src/main/java/com/fuwanime/FuwaApp.kt
-index 7736574..7bc0fac 100644
+index 7736574..cd911fc 100644
 --- a/app/src/main/java/com/fuwanime/FuwaApp.kt
 +++ b/app/src/main/java/com/fuwanime/FuwaApp.kt
 @@ -59,6 +59,8 @@ import com.fuwanime.data.remote.AnimeApiService
@@ -30,7 +30,7 @@ index 7736574..7bc0fac 100644
 +        com.fuwanime.data.meta.AniListScheduleRepository(
 +            api = AniListApi.create(metaHttpClient),
 +            anime = animeRepository,
-+            witAnime = WitAnimeScheduleSource(httpClient),
++            witAnime = WitAnimeScheduleSource(httpClient, appContext = app),
 +        )
      }
      val skipRepository by lazy { SkipRepository(AniSkipApi.create(metaHttpClient)) }
@@ -54,7 +54,7 @@ index 961996a..e4bb979 100644
  @Immutable
  data class EpisodeStream(
 diff --git a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
-index 7c45279..2378063 100644
+index 7c45279..9029cca 100644
 --- a/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 +++ b/app/src/main/java/com/fuwanime/data/remote/Anime3rbSource.kt
 @@ -1,9 +1,11 @@
@@ -69,7 +69,58 @@ index 7c45279..2378063 100644
  import com.fuwanime.data.StreamSource
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.withContext
-@@ -155,9 +157,12 @@ class Anime3rbSource(
+@@ -116,15 +118,46 @@ class Anime3rbSource(
+     fun cachedBrowse(): A3Page? =
+         readCache("browse1.json")?.let { Anime3rbParse.page(it) }?.takeIf { it.items.isNotEmpty() }
+ 
+-    /** Newest additions first, like the site. [type] is a site type slug ("tv", "movie", ...). */
+-    suspend fun browse(page: Int = 1, type: String? = null): A3Page {
++    /**
++     * Browses `/api/v1/titles` with Anime3rb's real server-side filters:
++     * - [type]: site slug ("tv", "movie", "ona", "ova", "special", "tv-special")
++     * - [status]: "running" or "finished" (sent as `status[]=...`)
++     * - [genres]: site genre slugs (sent as `genres[]=...`, AND logic)
++     * - [sortBy] / [sortDir]: "rate"|"name"|"released_at"|"addition_date" and "asc"|"desc"
++     */
++    suspend fun browse(
++        page: Int = 1,
++        type: String? = null,
++        status: String? = null,
++        genres: List<String> = emptyList(),
++        sortBy: String? = null,
++        sortDir: String? = null,
++    ): A3Page {
+         val url = buildString {
+             append(base()).append("/api/v1/titles?page=").append(page.coerceAtLeast(1))
+             if (!type.isNullOrBlank()) append("&type=").append(URLEncoder.encode(type, "UTF-8"))
++            if (!status.isNullOrBlank()) append("&status%5B%5D=").append(URLEncoder.encode(status, "UTF-8"))
++            for (g in genres) {
++                if (g.isNotBlank()) append("&genres%5B%5D=").append(URLEncoder.encode(g, "UTF-8"))
++            }
++            if (!sortBy.isNullOrBlank()) append("&sort_by=").append(URLEncoder.encode(sortBy, "UTF-8"))
++            if (!sortDir.isNullOrBlank()) append("&sort_dir=").append(URLEncoder.encode(sortDir, "UTF-8"))
+         }
+         val json = get(url)
+-        if (page == 1 && type.isNullOrBlank()) writeCache("browse1.json", json)
+-        return Anime3rbParse.page(json)
++        val unfiltered = type.isNullOrBlank() && status.isNullOrBlank() && genres.isEmpty() && sortBy.isNullOrBlank()
++        if (page == 1 && unfiltered) writeCache("browse1.json", json)
++        val parsed = Anime3rbParse.page(json)
++        // `/api/v1/titles` omits `status` on list items; stamp the known value when we filtered by status[].
++        val stampedStatus = when (status) {
++            "running" -> "ONGOING"
++            "finished" -> "COMPLETED"
++            else -> ""
++        }
++        return if (stampedStatus.isNotEmpty()) {
++            parsed.copy(items = parsed.items.map { a -> if (a.status.isBlank()) a.copy(status = stampedStatus) else a })
++        } else {
++            parsed
++        }
+     }
+ 
+     suspend fun latest(page: Int = 1): A3Page = browse(page)
+@@ -155,9 +188,12 @@ class Anime3rbSource(
          return Anime3rbParse.home(json)
      }
  
@@ -84,7 +135,7 @@ index 7c45279..2378063 100644
      }
  
      /** Newest first, like the site's own list. */
-@@ -247,6 +252,7 @@ object Anime3rbParse {
+@@ -247,6 +283,7 @@ object Anime3rbParse {
              cover = cover.ifBlank { poster },
              type = typeOf(o),
              year = released.take(4).takeIf { y -> y.length == 4 && y.all(Char::isDigit) }.orEmpty(),
@@ -92,7 +143,7 @@ index 7c45279..2378063 100644
              status = statusOf(o.str("status")),
              genres = genres,
          )
-@@ -274,7 +280,7 @@ object Anime3rbParse {
+@@ -274,7 +311,7 @@ object Anime3rbParse {
          val sections = data.optJSONArray("sections")?.objects().orEmpty().mapNotNull { s ->
              val key = s.str("key")
              if (key.isBlank()) return@mapNotNull null
@@ -101,7 +152,7 @@ index 7c45279..2378063 100644
              A3Section(key = key, title = s.str("title"), items = items)
          }
          val episodes = data.optJSONObject("latest_videos")?.optJSONArray("items")?.objects().orEmpty().mapNotNull { row ->
-@@ -286,7 +292,7 @@ object Anime3rbParse {
+@@ -286,7 +323,7 @@ object Anime3rbParse {
                  episodeLabel = ep.str("label").ifBlank { ep.str("number") },
                  updatedAt = ep.str("created_at"),
              )
@@ -110,7 +161,7 @@ index 7c45279..2378063 100644
          A3Home(sections, episodes)
      }.getOrDefault(A3Home(emptyList(), emptyList()))
  
-@@ -320,11 +326,72 @@ object Anime3rbParse {
+@@ -320,11 +357,72 @@ object Anime3rbParse {
              .orEmpty()
      }.getOrDefault(emptyList())
  
@@ -206,7 +257,7 @@ index ba3fe5f..ced6873 100644
              else -> null
          }
 diff --git a/app/src/main/java/com/fuwanime/data/AnimeRepository.kt b/app/src/main/java/com/fuwanime/data/AnimeRepository.kt
-index b1e5180..673d183 100644
+index b1e5180..f8788ed 100644
 --- a/app/src/main/java/com/fuwanime/data/AnimeRepository.kt
 +++ b/app/src/main/java/com/fuwanime/data/AnimeRepository.kt
 @@ -10,7 +10,9 @@ import com.fuwanime.data.remote.AnimeSlayerId
@@ -283,6 +334,44 @@ index b1e5180..673d183 100644
          } else if (isAnimekompiId(episodeId)) {
              val ak = animekompi ?: throw UiTextException(UiText(R.string.common_error_stream_unavailable))
              val stream = ak.stream(episodeId)
+@@ -690,15 +725,30 @@ class AnimeRepository(
+ 
+     // --- Anime3rb browse/search (Arabic catalogue, the fork's primary source) ---
+ 
+-    suspend fun anime3rbBrowse(page: Int = 1, includeMature: Boolean = false): Result<List<Anime>> = io {
+-        val a3 = anime3rb?.takeIf { enabled("a3") } ?: return@io emptyList()
+-        val fetched = runCatching { a3.browse(page).items }
+-        val items = fetched.getOrNull() ?: run {
+-            // Page 1 failing (offline / 503): fall back to the last saved page so Home is not empty.
+-            if (page == 1) a3.cachedBrowse()?.items ?: throw fetched.exceptionOrNull()!!
++    suspend fun anime3rbBrowse(page: Int = 1, includeMature: Boolean = false): Result<List<Anime>> =
++        anime3rbBrowsePage(page = page, includeMature = includeMature).map { it.items }
++
++    suspend fun anime3rbBrowsePage(
++        page: Int = 1,
++        type: String? = null,
++        status: String? = null,
++        genres: List<String> = emptyList(),
++        sortBy: String? = null,
++        sortDir: String? = null,
++        includeMature: Boolean = false,
++    ): Result<com.fuwanime.data.remote.A3Page> = io {
++        val a3 = anime3rb?.takeIf { enabled("a3") } ?: return@io com.fuwanime.data.remote.A3Page(emptyList(), false, page)
++        val unfiltered = type.isNullOrBlank() && status.isNullOrBlank() && genres.isEmpty() && sortBy.isNullOrBlank()
++        val fetched = runCatching {
++            a3.browse(page = page, type = type, status = status, genres = genres, sortBy = sortBy, sortDir = sortDir)
++        }
++        val resultPage = fetched.getOrNull() ?: run {
++            // Page 1 failing (offline / 503): fall back to the last saved page only when unfiltered.
++            if (page == 1 && unfiltered) a3.cachedBrowse() ?: throw fetched.exceptionOrNull()!!
+             throw fetched.exceptionOrNull()!!
+         }
+-        remember(if (includeMature) items else visible(items))
++        val filtered = remember(if (includeMature) resultPage.items else visible(resultPage.items))
++        resultPage.copy(items = filtered)
+     }
+ 
+     suspend fun anime3rbLatest(page: Int = 1, includeMature: Boolean = false): Result<List<Anime>> = io {
 diff --git a/app/src/main/java/com/fuwanime/data/LibraryRepository.kt b/app/src/main/java/com/fuwanime/data/LibraryRepository.kt
 index 63cbd70..0f42105 100644
 --- a/app/src/main/java/com/fuwanime/data/LibraryRepository.kt
@@ -337,10 +426,10 @@ index 3146c41..d6f28f9 100644
  
  @JsonClass(generateAdapter = true)
 diff --git a/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt b/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
-index 5a79658..bb46e41 100644
+index 5a79658..5a5eebb 100644
 --- a/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
 +++ b/app/src/main/java/com/fuwanime/data/meta/AniListScheduleRepository.kt
-@@ -2,62 +2,327 @@ package com.fuwanime.data.meta
+@@ -2,62 +2,337 @@ package com.fuwanime.data.meta
  
  import com.fuwanime.data.Anime
  import com.fuwanime.data.AnimeRepository
@@ -408,10 +497,20 @@ index 5a79658..bb46e41 100644
 +            day(fromSec, toSec)
 +        }
 +
-+    /** Resolves one WitAnime schedule entry to the best matching playable Anime3rb title. */
-+    private suspend fun resolveWit(entry: WitScheduleEntry): Anime? {
++    /** Resolves one WitAnime schedule entry to the best matching playable Anime3rb title, or keeps the WitAnime card if unmatched. */
++    private suspend fun resolveWit(entry: WitScheduleEntry): Anime {
 +        val now = System.currentTimeMillis()
 +        val airLabel = if (entry.episode.isNotBlank()) "الحلقة ${entry.episode}" else ""
++        fun fallbackCard(): Anime = Anime(
++            id = "${WitAnimeScheduleSource.WIT_PREFIX}${entry.slug}",
++            title = entry.title,
++            poster = entry.poster,
++            cover = entry.poster,
++            type = entry.type,
++            year = entry.year,
++            status = "ONGOING",
++            nextAirTime = airLabel,
++        )
 +        witMatchCache[entry.slug]?.let { cached ->
 +            val ttl = if (cached.anime != null) HIT_TTL_MS else MISS_TTL_MS
 +            if (now - cached.atMs < ttl) {
@@ -419,7 +518,7 @@ index 5a79658..bb46e41 100644
 +                    nextAirTime = airLabel,
 +                    poster = cached.anime.poster.ifBlank { entry.poster },
 +                    year = cached.anime.year.ifBlank { entry.year },
-+                )
++                ) ?: fallbackCard()
 +            }
 +        }
 +
@@ -462,7 +561,7 @@ index 5a79658..bb46e41 100644
 +            nextAirTime = airLabel,
 +            poster = matched.poster.ifBlank { entry.poster },
 +            year = matched.year.ifBlank { entry.year },
-+        )
++        ) ?: fallbackCard()
 +    }
 +
      /** Airing entries with `airingAt` in `[fromSec, toSec)` (epoch seconds), as Arabic-catalogue Anime. */
@@ -691,7 +790,7 @@ index 5a79658..bb46e41 100644
      private fun fuzzyDate(media: AniListMedia): String {
          val y = media.startDate?.year ?: return ""
          val m = media.startDate.month ?: return "$y"
-@@ -68,9 +333,23 @@ class AniListScheduleRepository(
+@@ -68,9 +343,23 @@ class AniListScheduleRepository(
      private fun localTime(epochSec: Long): String =
          SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(epochSec * 1000))
  
@@ -1582,7 +1681,7 @@ index e5cbdd4..0c80cb0 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt b/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
-index eda6c85..1e81fef 100644
+index eda6c85..e7825cb 100644
 --- a/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
 +++ b/app/src/main/java/com/fuwanime/ui/explore/ExploreViewModel.kt
 @@ -156,10 +156,24 @@ class ExploreViewModel(
@@ -1612,17 +1711,20 @@ index eda6c85..1e81fef 100644
              reload()
          }
          viewModelScope.launch {
-@@ -187,9 +201,15 @@ class ExploreViewModel(
+@@ -187,9 +201,17 @@ class ExploreViewModel(
      fun clearRecent() = viewModelScope.launch { library.clearSearches() }
  
      fun toggleGenre(genre: String) = updateFilters { it.copy(genres = if (genre in it.genres) it.genres - genre else it.genres + genre) }
 -    fun setStatus(status: StatusFilter) = updateFilters { it.copy(status = status) }
+-    fun setType(type: TypeFilter) = updateFilters { it.copy(type = if (type == TypeFilter.DONGHUA) TypeFilter.ALL else type) }
+-    fun setSort(sort: SortOrder) = updateFilters { it.copy(sort = sort) }
 +    fun setStatus(status: StatusFilter) {
 +        updateFilters { it.copy(status = status) }
 +        viewModelScope.launch { settingsStore.setExploreStatus(status.name) }
 +    }
-     fun setType(type: TypeFilter) = updateFilters { it.copy(type = if (type == TypeFilter.DONGHUA) TypeFilter.ALL else type) }
--    fun setSort(sort: SortOrder) = updateFilters { it.copy(sort = sort) }
++    fun setType(type: TypeFilter) = updateFilters {
++        it.copy(type = if (type in ANIME_SUPPORTED_TYPES) type else TypeFilter.ALL)
++    }
 +    fun setSort(sort: SortOrder) {
 +        updateFilters { it.copy(sort = sort) }
 +        viewModelScope.launch { settingsStore.setExploreSort(sort.name) }
@@ -1630,7 +1732,7 @@ index eda6c85..1e81fef 100644
  
      fun setKind(kind: SearchKind) {
          if (_state.value.filters.kind == kind) return
-@@ -198,12 +218,15 @@ class ExploreViewModel(
+@@ -198,12 +220,15 @@ class ExploreViewModel(
          reload()
      }
  
@@ -1652,7 +1754,7 @@ index eda6c85..1e81fef 100644
      }
  
      /** The 18+ switch is authoritative: no UI facet can bring explicit titles back. */
-@@ -218,11 +241,9 @@ class ExploreViewModel(
+@@ -218,11 +243,14 @@ class ExploreViewModel(
          val after = change(before)
          if (after == before) return
          _state.update { it.copy(filters = after) }
@@ -1661,14 +1763,112 @@ index eda6c85..1e81fef 100644
 -            after.genres != before.genres
 -        ) reload()
 -        else refilter(fillPage = true)
-+        // Query, type and genre affect the fetch; sort and status apply immediately client-side.
-+        if (after.query != before.query || after.type != before.type || after.genres != before.genres) reload()
-+        else refilter(fillPage = after.status != before.status)
++        // Browsing uses server-side query params (type, status[], genres[], sort_by), so reload on any
++        // filter/sort change; active text search (/api/v1/search) filters & sorts client-side.
++        val isSearch = after.query.trim().length >= 2
++        if (after.query != before.query || (!isSearch && (after.type != before.type || after.genres != before.genres || after.status != before.status || after.sort != before.sort))) {
++            reload()
++        } else {
++            refilter(fillPage = after.status != before.status)
++        }
      }
  
      fun reload() {
-@@ -367,10 +388,17 @@ class ExploreViewModel(
-                 f.type.matches(a) &&
+@@ -259,21 +287,30 @@ class ExploreViewModel(
+         if (f.kind.includesManga) searchManga(f.query) else _state.update { it.copy(mangaResults = emptyList(), mangaLoading = false) }
+     }
+ 
+-    /** Anime3rb is the only anime catalogue: search when typing, newest pages when the query is empty. */
++    /** Anime3rb is the only anime catalogue: search when typing, server-filtered browse otherwise. */
+     private fun searchAnime3rb(query: String) {
+         anime3rbJob?.cancel()
+         val q = query.trim()
++        val f = _state.value.filters
+         anime3rbJob = viewModelScope.launch {
+             _state.update { it.copy(anime3rbLoading = true) }
++            var hasMore = false
+             val result = try {
+                 if (q.length >= 2) {
+                     anime3rbEnd = true
+                     repo.anime3rbSearch(q, includeMature())
+                 } else {
+-                    coroutineScope {
+-                        (1..2).map { page -> async { repo.anime3rbBrowse(page, includeMature()).getOrDefault(emptyList()) } }
+-                            .awaitAll().flatten().let { Result.success(it) }
+-                    }
++                    val (sortBy, sortDir) = sortParams(f.sort)
++                    val pageRes = repo.anime3rbBrowsePage(
++                        page = 1,
++                        type = typeSlug(f.type),
++                        status = statusParam(f.status),
++                        genres = f.genres.map(::genreSlug),
++                        sortBy = sortBy,
++                        sortDir = sortDir,
++                        includeMature = includeMature(),
++                    )
++                    pageRes.onSuccess { hasMore = it.hasMore }.map { it.items }
+                 }
+             } catch (e: CancellationException) {
+                 throw e
+@@ -282,8 +319,8 @@ class ExploreViewModel(
+             }
+             val items = result.getOrDefault(emptyList()).let { if (q.length >= 2) it.take(50) else it }.distinctBy { it.id }
+             anime3rbRaw = items
+-            anime3rbNextPage = 3
+-            anime3rbEnd = q.length >= 2 || items.isEmpty()
++            anime3rbNextPage = 2
++            anime3rbEnd = q.length >= 2 || result.isFailure || !hasMore || items.isEmpty()
+             _state.update {
+                 it.copy(
+                     anime3rbLoading = false,
+@@ -304,15 +341,26 @@ class ExploreViewModel(
+         loadJob = viewModelScope.launch {
+             _state.update { it.copy(loadingMore = true) }
+             val page = anime3rbNextPage
++            val f = s.filters
++            val (sortBy, sortDir) = sortParams(f.sort)
+             val result = try {
+-                repo.anime3rbBrowse(page, includeMature())
++                repo.anime3rbBrowsePage(
++                    page = page,
++                    type = typeSlug(f.type),
++                    status = statusParam(f.status),
++                    genres = f.genres.map(::genreSlug),
++                    sortBy = sortBy,
++                    sortDir = sortDir,
++                    includeMature = includeMature(),
++                )
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Exception) {
+                 Result.failure(e)
+             }
+-            val items = result.getOrDefault(emptyList())
+-            if (items.isEmpty() || result.isFailure) {
++            val pageData = result.getOrNull()
++            val items = pageData?.items.orEmpty()
++            if (items.isEmpty() || result.isFailure || pageData?.hasMore != true) {
+                 anime3rbEnd = true
+             }
+             if (items.isNotEmpty()) {
+@@ -357,33 +405,83 @@ class ExploreViewModel(
+ 
+     private fun refilter(fillPage: Boolean): Int {
+         val f = _state.value.filters
++        val isSearch = f.query.trim().length >= 2
+         val a3Filtered = if (!f.kind.includesAnime) emptyList() else anime3rbRaw.filter { a ->
+-            (f.query.trim().length >= 2 || matchesGenres(a, f.genres)) &&
++            (isSearch || matchesGenres(a, f.genres)) &&
+                 when (f.status) {
+                     StatusFilter.ALL -> true
+-                    StatusFilter.ONGOING -> a.isOngoing
+-                    StatusFilter.FINISHED -> !a.isOngoing && !a.isUpcoming
++                    // During text search, `/api/v1/search` omits `status`; don't hide results with blank status.
++                    StatusFilter.ONGOING -> a.isOngoing || (isSearch && a.status.isBlank())
++                    StatusFilter.FINISHED -> (!a.isOngoing && !a.isUpcoming) || (isSearch && a.status.isBlank())
+                 } &&
+-                f.type.matches(a) &&
++                (f.type !in ANIME_SUPPORTED_TYPES || f.type.matches(a)) &&
                  animeAllowed(a)
          }
 -        val merged = a3Filtered
@@ -1676,18 +1876,24 @@ index eda6c85..1e81fef 100644
              .distinctBy { it.id }
              .distinctBy { titleKey(it.title).ifEmpty { it.title.trim().lowercase() } }
 -        val mangaShown = if (f.kind.includesManga) {
-+        val merged = when (f.sort) {
-+            SortOrder.POPULAR -> deduped
-+            SortOrder.TITLE -> deduped.sortedBy { it.title.trim().lowercase() }
-+            SortOrder.LATEST -> deduped.sortedWith(
-+                compareByDescending<Anime> { it.airedStart }.thenByDescending { it.year },
-+            )
++        val merged = if (isSearch) {
++            when (f.sort) {
++                SortOrder.POPULAR -> deduped
++                SortOrder.TITLE -> deduped.sortedBy { it.title.trim().lowercase() }
++                SortOrder.LATEST -> deduped.sortedWith(
++                    compareByDescending<Anime> { it.airedStart }.thenByDescending { it.year },
++                )
++            }
++        } else {
++            // Browse mode already comes sorted from Anime3rb (`sort_by` + `sort_dir`).
++            deduped
 +        }
 +        val mangaFiltered = if (f.kind.includesManga) {
              _state.value.mangaResults.filter { m ->
                  matchesGenres(m, f.genres) &&
                      f.type.matchesManga(m) &&
-@@ -378,6 +406,10 @@ class ExploreViewModel(
+-                    (f.query.trim().length >= 2 || f.genres.isEmpty()) &&
++                    (isSearch || f.genres.isEmpty()) &&
                      (!hideMature.value || !m.hasMatureTag())
              }
          } else emptyList()
@@ -1698,6 +1904,141 @@ index eda6c85..1e81fef 100644
          _state.update { it.copy(results = merged, mangaResults = mangaShown) }
          if (fillPage && merged.size < MIN_BATCH && !_state.value.endReached) loadMore()
          return merged.size + mangaShown.size
+     }
+ 
++    private fun typeSlug(type: TypeFilter): String? = when (type) {
++        TypeFilter.SERIES -> "tv"
++        TypeFilter.MOVIE -> "movie"
++        TypeFilter.ONA -> "ona"
++        TypeFilter.OVA -> "ova"
++        TypeFilter.SPECIAL -> "special"
++        else -> null
++    }
++
++    private fun statusParam(status: StatusFilter): String? = when (status) {
++        StatusFilter.ONGOING -> "running"
++        StatusFilter.FINISHED -> "finished"
++        StatusFilter.ALL -> null
++    }
++
++    private fun sortParams(sort: SortOrder): Pair<String, String> = when (sort) {
++        SortOrder.POPULAR -> "rate" to "desc"
++        SortOrder.TITLE -> "name" to "asc"
++        SortOrder.LATEST -> "released_at" to "desc"
++    }
++
++    private fun genreSlug(label: String): String =
++        label.trim().lowercase().replace(Regex("""\s+"""), "-")
++
+     private companion object {
+         const val MIN_BATCH = 18
++        val ANIME_SUPPORTED_TYPES = setOf(
++            TypeFilter.ALL,
++            TypeFilter.SERIES,
++            TypeFilter.MOVIE,
++            TypeFilter.ONA,
++            TypeFilter.OVA,
++            TypeFilter.SPECIAL,
++        )
+     }
+ }
+diff --git a/app/src/main/java/com/fuwanime/ui/explore/ExploreScreen.kt b/app/src/main/java/com/fuwanime/ui/explore/ExploreScreen.kt
+index 12b6fa1..00b9e9a 100644
+--- a/app/src/main/java/com/fuwanime/ui/explore/ExploreScreen.kt
++++ b/app/src/main/java/com/fuwanime/ui/explore/ExploreScreen.kt
+@@ -122,8 +122,17 @@ import kotlin.math.roundToInt
+ private val GeneralAnimeGenres = listOf(
+     "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Isekai", "Romance", "School",
+     "Slice of Life", "Supernatural", "Mystery", "Psychological", "Sci-Fi", "Mecha", "Sports",
+-    "Magic", "Super Power", "Martial Arts", "Historical", "Military", "Seinen", "Shounen",
+-    "Shoujo", "Harem", "Horror", "Thriller", "Game", "Parody", "Demons",
++    "Mythology", "Super Power", "Martial Arts", "Historical", "Military", "Seinen", "Shounen",
++    "Shoujo", "Harem", "Horror", "Suspense", "Video Game", "Parody", "Vampire",
++)
++
++private val AnimeTypeChips = listOf(
++    TypeFilter.ALL,
++    TypeFilter.SERIES,
++    TypeFilter.MOVIE,
++    TypeFilter.ONA,
++    TypeFilter.OVA,
++    TypeFilter.SPECIAL,
+ )
+ 
+ @Composable
+@@ -316,7 +325,7 @@ private fun FilterBar(filters: ExploreFilters, vm: ExploreViewModel) {
+     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+         if (filters.kind.includesAnime) item(key = "genre") { GenreChip(filters.genres.size) { genresOpen = true } }
+         if (filters.kind.includesAnime) {
+-            items(TypeFilter.entries.filter { it != TypeFilter.DONGHUA }, key = { it.name }) { t ->
++            items(AnimeTypeChips, key = { it.name }) { t ->
+                 TagChip(stringResource(t.label), onClick = { vm.setType(t) }, selected = t == filters.type)
+             }
+         }
+@@ -387,6 +396,8 @@ private fun ResultsHeader(filters: ExploreFilters, vm: ExploreViewModel, onRando
+                 Text(
+                     if (filters.status == StatusFilter.ALL) stringResource(filters.sort.label) else "${stringResource(filters.sort.label)} · ${stringResource(filters.status.label)}",
+                     style = MaterialTheme.typography.labelLarge,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
+                 )
+                 Icon(Icons.Rounded.ArrowDropDown, null)
+             }
+@@ -485,14 +496,17 @@ private fun ResultsGrid(
+             onAction = if (state.filters.activeCount > 0) vm::clearFilters else null,
+         ) }
+ 
+-        ResultsBranch.RESULTS -> LazyVerticalGrid(
++        ResultsBranch.RESULTS -> {
++            val uniqueManga = remember(state.mangaResults) { state.mangaResults.distinctBy { it.id } }
++            val uniqueResults = remember(state.results) { state.results.distinctBy { it.id } }
++            LazyVerticalGrid(
+             state = gridState,
+             columns = GridCells.Adaptive(108.dp),
+             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad + 12.dp, bottom = 16.dp + LocalNavBarPadding.current),
+             horizontalArrangement = Arrangement.spacedBy(12.dp),
+             verticalArrangement = Arrangement.spacedBy(12.dp),
+         ) {
+-            if (showManga && state.mangaResults.isNotEmpty()) {
++            if (showManga && uniqueManga.isNotEmpty()) {
+                 item(span = { GridItemSpan(maxLineSpan) }, key = "manga-header") {
+                     Text(
+                         stringResource(R.string.manga_tab),
+@@ -501,7 +515,7 @@ private fun ResultsGrid(
+                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                     )
+                 }
+-                items(state.mangaResults, key = { "manga-" + it.id }) { manga ->
++                items(uniqueManga, key = { "manga-" + it.id }) { manga ->
+                     PosterCard(
+                         manga.toPoster(),
+                         onClick = { onMangaClick(manga.id, "manga-search") },
+@@ -511,7 +525,7 @@ private fun ResultsGrid(
+                     )
+                 }
+             }
+-            if (showManga && state.mangaResults.isNotEmpty() && state.results.isNotEmpty()) {
++            if (showManga && uniqueManga.isNotEmpty() && uniqueResults.isNotEmpty()) {
+                 item(span = { GridItemSpan(maxLineSpan) }, key = "anime-header") {
+                     Text(
+                         stringResource(if (state.filters.type == TypeFilter.DONGHUA) R.string.browse_type_donghua else R.string.browse_all_anime),
+@@ -521,7 +535,7 @@ private fun ResultsGrid(
+                     )
+                 }
+             }
+-            itemsIndexed(state.results, key = { _, a -> a.id }) { index, anime ->
++            itemsIndexed(uniqueResults, key = { _, a -> a.id }) { index, anime ->
+                 PosterCard(
+                     anime,
+                     onClick = { onAnimeClick(anime, "explore") },
+@@ -551,6 +565,7 @@ private fun ResultsGrid(
+                 }
+             }
+         }
++        }
+     }
+     }
+ }
 diff --git a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt b/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
 index 8318dab..a991915 100644
 --- a/app/src/main/java/com/fuwanime/ui/home/HomeScreen.kt
@@ -1903,7 +2244,7 @@ index 7df03aa..9f72712 100644
          val wasInPip = inPip || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
          val screenOn = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 diff --git a/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt b/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
-index 7ed05c4..1e642f3 100644
+index 7ed05c4..29d1156 100644
 --- a/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
 +++ b/app/src/main/java/com/fuwanime/ui/schedule/ScheduleScreen.kt
 @@ -115,16 +115,16 @@ class ScheduleViewModel(
@@ -1930,6 +2271,43 @@ index 7ed05c4..1e642f3 100644
                      loading = false,
                      loaded = result.isSuccess,
                      error = result.exceptionOrNull()?.friendlyText(),
+@@ -161,6 +161,18 @@ private fun dayRange(day: Day): Pair<Long, Long> {
+ @OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+ fun ScheduleRoute(onAnimeClick: OpenAnime) {
++    val context = LocalContext.current
++    val openEntry: OpenAnime = { anime, origin ->
++        if (anime.id.startsWith(com.fuwanime.data.remote.WitAnimeScheduleSource.WIT_PREFIX)) {
++            android.widget.Toast.makeText(
++                context,
++                "هذا العمل غير متاح للمشاهدة على anime3rb بعد",
++                android.widget.Toast.LENGTH_SHORT,
++            ).show()
++        } else {
++            onAnimeClick(anime, origin)
++        }
++    }
+     val vm: ScheduleViewModel = fuwaViewModel { c, _ ->
+         ScheduleViewModel(c.animeRepository, c.libraryRepository, c.settingsStore, c.anilistSchedule)
+     }
+@@ -221,7 +233,7 @@ fun ScheduleRoute(onAnimeClick: OpenAnime) {
+                 SeasonPage(
+                     state = seasonTabState(days.values),
+                     onRetry = { Day.entries.forEach { vm.ensureLoaded(it, force = true) } },
+-                    onAnimeClick = onAnimeClick,
++                    onAnimeClick = openEntry,
+                     favoriteIds = favoriteIds,
+                     mineOnly = mineOnly,
+                 )
+@@ -249,7 +261,7 @@ fun ScheduleRoute(onAnimeClick: OpenAnime) {
+                         modifier = Modifier.fillMaxSize(),
+                     ) {
+                         items(shown, key = { it.id }) { anime ->
+-                            ScheduleRow(anime, origin = "schedule-${day.apiValue}", onClick = { onAnimeClick(anime, "schedule-${day.apiValue}") })
++                            ScheduleRow(anime, origin = "schedule-${day.apiValue}", onClick = { openEntry(anime, "schedule-${day.apiValue}") })
+                         }
+                     }
+                 }
 diff --git a/app/src/main/res/values-ar/strings_watch.xml b/app/src/main/res/values-ar/strings_watch.xml
 index bf4471c..a03532f 100644
 --- a/app/src/main/res/values-ar/strings_watch.xml
@@ -2162,10 +2540,10 @@ index 0000000..64750a1
 +}
 diff --git a/app/src/main/java/com/fuwanime/data/remote/SnoAnimeSource.kt b/app/src/main/java/com/fuwanime/data/remote/SnoAnimeSource.kt
 new file mode 100644
-index 0000000..42dcffd
+index 0000000..f6b6894
 --- /dev/null
 +++ b/app/src/main/java/com/fuwanime/data/remote/SnoAnimeSource.kt
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,198 @@
 +package com.fuwanime.data.remote
 +
 +import com.fuwanime.data.StreamSource
@@ -2193,6 +2571,7 @@ index 0000000..42dcffd
 +    private val base: String = BASE,
 +) {
 +    private val http = client.newBuilder()
++        .apply { interceptors().clear() }
 +        .callTimeout(CALL_TIMEOUT_S, TimeUnit.SECONDS)
 +        .followRedirects(true)
 +        .build()
@@ -2365,20 +2744,32 @@ index 0000000..42dcffd
 +}
 diff --git a/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt b/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt
 new file mode 100644
-index 0000000..22e774f
+index 0000000..c22991f
 --- /dev/null
 +++ b/app/src/main/java/com/fuwanime/data/remote/WitAnimeScheduleSource.kt
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,281 @@
 +package com.fuwanime.data.remote
 +
++import android.annotation.SuppressLint
++import android.content.Context
++import android.os.Handler
++import android.os.Looper
++import android.webkit.CookieManager
++import android.webkit.WebView
++import android.webkit.WebViewClient
 +import com.fuwanime.util.Day
 +import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.suspendCancellableCoroutine
 +import kotlinx.coroutines.sync.Mutex
 +import kotlinx.coroutines.sync.withLock
 +import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
 +import okhttp3.OkHttpClient
 +import okhttp3.Request
++import org.json.JSONTokener
 +import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicBoolean
++import kotlin.coroutines.resume
 +
 +/** One anime card scraped from https://witanime.site/schedule. */
 +data class WitScheduleEntry(
@@ -2394,14 +2785,17 @@ index 0000000..22e774f
 +/**
 + * Weekly Arabic airing schedule backed by https://witanime.site/schedule.
 + *
-+ * Fetches the single public HTML schedule page (cached in memory for 30 minutes across all 7 day
-+ * tabs so switching tabs never triggers redundant requests) and extracts each day's entries.
++ * Clears the shared API client's Dalvik/JSON interceptors so WitAnime receives real browser
++ * headers; if Cloudflare still responds with HTTP 403, falls back to a detached, non-focusable
++ * headless WebView on `applicationContext` to read the live schedule DOM safely.
 + */
 +class WitAnimeScheduleSource(
 +    client: OkHttpClient,
 +    private val base: String = BASE,
++    private val appContext: Context? = null,
 +) {
 +    private val http = client.newBuilder()
++        .apply { interceptors().clear() }
 +        .callTimeout(CALL_TIMEOUT_S, TimeUnit.SECONDS)
 +        .followRedirects(true)
 +        .build()
@@ -2428,10 +2822,20 @@ index 0000000..22e774f
 +            if (!force) {
 +                cachedWeek?.let { if (recheck - cachedAtMs < CACHE_TTL_MS) return@withContext it }
 +            }
-+            val parsed = runCatching {
-+                val html = fetch("${base.trimEnd('/')}/schedule")
-+                WitAnimeScheduleParse.parseWeek(html)
-+            }.getOrNull()
++            val url = "${base.trimEnd('/')}/schedule"
++            // Fast path: direct HTTP with clean browser headers.
++            var parsed = runCatching {
++                WitAnimeScheduleParse.parseWeek(fetch(url))
++            }.getOrNull()?.takeIf { it.isNotEmpty() }
++
++            // Fallback: Cloudflare 403 / JS challenge on OkHttp -> read DOM from detached WebView.
++            if (parsed == null && appContext != null) {
++                val html = withTimeoutOrNull(WEBVIEW_TIMEOUT_MS) {
++                    fetchWithWebView(appContext, url)
++                }.orEmpty()
++                parsed = WitAnimeScheduleParse.parseWeek(html).takeIf { it.isNotEmpty() }
++            }
++
 +            if (!parsed.isNullOrEmpty()) {
 +                cachedWeek = parsed
 +                cachedAtMs = System.currentTimeMillis()
@@ -2447,9 +2851,13 @@ index 0000000..22e774f
 +        val req = Request.Builder()
 +            .url(url)
 +            .header("User-Agent", UA)
-+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
++            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 +            .header("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
 +            .header("Referer", "${base.trimEnd('/')}/")
++            .header("Upgrade-Insecure-Requests", "1")
++            .header("Sec-Fetch-Dest", "document")
++            .header("Sec-Fetch-Mode", "navigate")
++            .header("Sec-Fetch-Site", "same-origin")
 +            .build()
 +        http.newCall(req).execute().use { res ->
 +            if (!res.isSuccessful) throw IllegalStateException("WitAnime HTTP ${res.code}")
@@ -2457,11 +2865,81 @@ index 0000000..22e774f
 +        }
 +    }
 +
++    @SuppressLint("SetJavaScriptEnabled")
++    private suspend fun fetchWithWebView(context: Context, url: String): String =
++        withContext(Dispatchers.Main.immediate) {
++            suspendCancellableCoroutine { cont ->
++                val done = AtomicBoolean(false)
++                val handler = Handler(Looper.getMainLooper())
++                var destroyed = false
++                val wv = runCatching { WebView(context.applicationContext) }.getOrNull()
++                if (wv == null) {
++                    if (done.compareAndSet(false, true)) cont.resume("")
++                    return@suspendCancellableCoroutine
++                }
++
++                fun teardown() {
++                    if (destroyed) return
++                    destroyed = true
++                    handler.removeCallbacksAndMessages(null)
++                    runCatching {
++                        wv.stopLoading()
++                        wv.destroy()
++                    }
++                }
++
++                fun finish(html: String) {
++                    if (done.compareAndSet(false, true)) {
++                        teardown()
++                        cont.resume(html)
++                    }
++                }
++
++                fun probe(attempt: Int) {
++                    if (done.get() || destroyed) return
++                    wv.evaluateJavascript("(function(){return document.documentElement?document.documentElement.outerHTML:'';})()") { raw ->
++                        val html = runCatching {
++                            if (raw.isNullOrBlank() || raw == "null") "" else JSONTokener(raw).nextValue() as? String ?: ""
++                        }.getOrDefault("")
++                        if (html.contains("schedule-day-", ignoreCase = true)) {
++                            finish(html)
++                        } else if (attempt < MAX_WEBVIEW_PROBES) {
++                            handler.postDelayed({ probe(attempt + 1) }, 1_000L)
++                        } else {
++                            finish(html)
++                        }
++                    }
++                }
++
++                wv.isFocusable = false
++                wv.isFocusableInTouchMode = false
++                wv.settings.apply {
++                    javaScriptEnabled = true
++                    domStorageEnabled = true
++                    blockNetworkImage = true
++                    userAgentString = UA
++                }
++                CookieManager.getInstance().setAcceptCookie(true)
++                wv.webViewClient = object : WebViewClient() {
++                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
++                        handler.postDelayed({ probe(0) }, 300L)
++                    }
++                }
++                cont.invokeOnCancellation {
++                    handler.post { teardown() }
++                }
++                wv.loadUrl(url)
++            }
++        }
++
 +    companion object {
 +        const val BASE = "https://witanime.site"
++        const val WIT_PREFIX = "wit:"
 +        private const val UA =
 +            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 +        private const val CALL_TIMEOUT_S = 12L
++        private const val WEBVIEW_TIMEOUT_MS = 14_000L
++        private const val MAX_WEBVIEW_PROBES = 6
 +        private const val CACHE_TTL_MS = 30 * 60 * 1000L
 +    }
 +}
