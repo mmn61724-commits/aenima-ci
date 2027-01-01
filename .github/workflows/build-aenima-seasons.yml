@@ -32,14 +32,17 @@ jobs:
             sed -i 's|<string name="app_name"[^>]*>[^<]*</string>|<string name="app_name" translatable="false">Clover</string>|' "$f"
             grep -n 'name="app_name"' "$f"
           done
-      - name: Apply splash patch and clover drawables
+      - name: Apply splash and wordmark patches, drawables
         run: |
           set -e
           cd upstream
           git apply ../patches/clover-splash.patch
+          git apply ../patches/clover-wordmark.patch
           mkdir -p app/src/main/res/drawable-night
           cp ../assets/clover.png app/src/main/res/drawable/clover.png
           cp ../assets/clover-dark.png app/src/main/res/drawable-night/clover.png
+          cp ../assets/ic_wordmark.png app/src/main/res/drawable/ic_wordmark.png
+          cp ../assets/ic_wordmark_night.png app/src/main/res/drawable-night/ic_wordmark.png
       - name: Install ImageMagick
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
       - name: Apply app icon
