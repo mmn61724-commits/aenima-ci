@@ -31,73 +31,134 @@ index c3d4356..ff710fc 100644
                          androidx.compose.foundation.layout.Box {
 diff --git a/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
 new file mode 100644
-index 0000000..37e5f39
+index 0000000..0b51efe
 --- /dev/null
 +++ b/app/src/main/java/com/fuwanime/ui/splash/CloverSplash.kt
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,127 @@
 +package com.fuwanime.ui.splash
 +
 +import androidx.compose.animation.core.FastOutSlowInEasing
++import androidx.compose.animation.core.Spring
 +import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.spring
 +import androidx.compose.animation.core.tween
 +import androidx.compose.foundation.Image
 +import androidx.compose.foundation.background
-+import androidx.compose.foundation.isSystemInDarkTheme
 +import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
 +import androidx.compose.foundation.layout.fillMaxSize
-+import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.Text
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.draw.alpha
++import androidx.compose.ui.draw.rotate
 +import androidx.compose.ui.draw.scale
++import androidx.compose.ui.graphics.Brush
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.text.font.FontWeight
 +import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
 +import com.fuwanime.R
 +import kotlinx.coroutines.delay
 +
-+// شاشة فتح تطبيق كلوفر: البرسيمة تكبر وتظهر بهدوء ثم تنتقل للشاشة الرئيسية
-+// ضع صورة البرسيمة في مجلد الصور داخل التطبيق باسم clover
++// شاشة فتح تطبيق كلوفر المحسنة للوضع المظلم
++// البرسيمة تظهر بحركة نابضة مع توهج، ثم تظهر حروف الاسم حرفا حرفا
++// ضع صورة البرسيمة من غير ساق في مجلد الصور داخل التطبيق باسم clover
 +
 +@Composable
 +fun CloverSplash(onFinished: () -> Unit) {
 +    var started by remember { mutableStateOf(false) }
++    var visibleLetters by remember { mutableIntStateOf(0) }
++    val name = "Clover"
++
 +    val scale by animateFloatAsState(
-+        targetValue = if (started) 1f else 0.3f,
-+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
++        targetValue = if (started) 1f else 0.2f,
++        animationSpec = spring(
++            dampingRatio = Spring.DampingRatioMediumBouncy,
++            stiffness = Spring.StiffnessLow
++        ),
 +        label = "scale"
 +    )
-+    val alpha by animateFloatAsState(
-+        targetValue = if (started) 1f else 0f,
-+        animationSpec = tween(durationMillis = 700),
-+        label = "alpha"
++    val rotation by animateFloatAsState(
++        targetValue = if (started) 0f else -25f,
++        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
++        label = "rotation"
++    )
++    val glow by animateFloatAsState(
++        targetValue = if (started) 0.55f else 0f,
++        animationSpec = tween(durationMillis = 1200),
++        label = "glow"
 +    )
 +
 +    LaunchedEffect(Unit) {
 +        started = true
-+        delay(1600)
++        delay(550)
++        name.indices.forEach {
++            visibleLetters = it + 1
++            delay(110)
++        }
++        delay(900)
 +        onFinished()
 +    }
 +
 +    Box(
 +        modifier = Modifier
 +            .fillMaxSize()
-+            .background(if (isSystemInDarkTheme()) Color(0xFF141826) else Color(0xFFF5EFE0)),
++            .background(Color(0xFF141826)),
 +        contentAlignment = Alignment.Center
 +    ) {
-+        Image(
-+            painter = painterResource(id = R.drawable.clover),
-+            contentDescription = null,
-+            modifier = Modifier
-+                .width(180.dp)
-+                .scale(scale)
-+                .alpha(alpha)
-+        )
++        Column(horizontalAlignment = Alignment.CenterHorizontally) {
++            Box(contentAlignment = Alignment.Center) {
++                Box(
++                    modifier = Modifier
++                        .size(230.dp)
++                        .alpha(glow)
++                        .background(
++                            Brush.radialGradient(
++                                colors = listOf(Color(0xFF2EE66B), Color.Transparent)
++                            ),
++                            shape = CircleShape
++                        )
++                )
++                Image(
++                    painter = painterResource(id = R.drawable.clover),
++                    contentDescription = null,
++                    modifier = Modifier
++                        .size(170.dp)
++                        .scale(scale)
++                        .rotate(rotation)
++                )
++            }
++            Spacer(modifier = Modifier.height(28.dp))
++            Row {
++                name.forEachIndexed { index, letter ->
++                    val letterAlpha by animateFloatAsState(
++                        targetValue = if (index < visibleLetters) 1f else 0f,
++                        animationSpec = tween(durationMillis = 250),
++                        label = "letter$index"
++                    )
++                    Text(
++                        text = letter.toString(),
++                        color = Color.White,
++                        fontSize = 44.sp,
++                        fontWeight = FontWeight.Medium,
++                        modifier = Modifier.alpha(letterAlpha)
++                    )
++                }
++            }
++        }
 +    }
 +}
